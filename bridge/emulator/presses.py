@@ -71,3 +71,18 @@ class PressScheduler:
 			for name, at in list(self._pushed_at.items()):
 				if now - at >= MAX_HOLD_S:
 					self._release(name)
+
+	def release_all(self) -> None:
+		"""Let go of every held button at once (the last viewer left, or the helper is exiting)."""
+		with self._lock:
+			if not self._mask:
+				return
+			wait = max((at + MIN_HOLD_S for at in self._pushed_at.values()), default=0) - self._clock()
+			if wait > 0:
+				self._sleep(wait)
+			try:
+				self._change(0)
+			finally:
+				# Cleared even when the send fails: the emulator is gone, and a later push must reach the new one.
+				self._mask = 0
+				self._pushed_at.clear()

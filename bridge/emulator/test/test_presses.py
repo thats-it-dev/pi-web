@@ -65,6 +65,21 @@ class PressSchedulerTest(unittest.TestCase):
 		self.f.sched.expire()
 		self.assertEqual(self.f.sent[-1][1], 0)
 
+	def test_release_all(self):
+		self.f.sched.push("up")
+		self.f.sched.push("down")
+		self.f.sched.release_all()
+		self.assertEqual([m for _, m in self.f.sent], [2, 10, 0])
+		self.assertGreaterEqual(self.f.sent[2][0], self.f.sent[1][0] + presses.GAP_S - 1e-9)
+		self.f.sched.release_all()
+		self.assertEqual(len(self.f.sent), 3)
+		self.f.sched.push("up")  # state was cleared: up is pushed again, not ignored
+		self.assertEqual(self.f.sent[-1][1], 2)
+
+	def test_release_all_with_nothing_held_sends_nothing(self):
+		self.f.sched.release_all()
+		self.assertEqual(self.f.sent, [])
+
 	def test_failed_send_leaves_state_untouched(self):
 		fail = [True]
 		sent = []

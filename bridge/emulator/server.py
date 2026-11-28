@@ -31,6 +31,9 @@ DUMP_TIMEOUT_S = 3.0
 KEEPALIVE_S = 10.0
 POLL_S = 0.25  # how often a viewer thread checks that its client is still there
 WATCHDOG_S = 1.0
+FADE_HOLD_S = 0.5  # a backlight fade frame is held back; a "fade" screen that lasts longer is shown
+SEND_TIMEOUT_S = 10.0  # a viewer that stops reading loses its slot after this
+MIN_FRAME_S = 0.01  # floor per dump: an instantly-answering monitor must not spin the loop
 
 
 class Busy(Exception):
@@ -93,10 +96,12 @@ class Hub:
 			self.viewers += 1
 			self.cond.notify_all()
 
-	def leave(self) -> None:
+	def leave(self) -> bool:
+		"""Whether that was the last viewer."""
 		with self.cond:
 			self.viewers -= 1
 			self.cond.notify_all()
+			return self.viewers == 0
 
 	def _set_status(self, status: str) -> None:
 		with self.cond:
@@ -112,6 +117,8 @@ class Hub:
 	def _run(self) -> None:
 		mon = None
 		last_raw = None
+		kind = png = shown = None  # the latest dump's class and PNG; the PNG viewers have
+		fade_since = None  # when the current run of fade frames began
 		while not self.stopped:
 			with self.cond:
 				watched = self.viewers > 0
@@ -123,6 +130,7 @@ class Hub:
 				with self.cond:
 					self.cond.wait_for(lambda: self.viewers > 0 or self.stopped)
 				continue
+			began = time.monotonic()
 			try:
 				if mon is None:
 					# Re-read the state file on every attempt: the emulator may have been restarted.
@@ -139,11 +147,24 @@ class Hub:
 				self._set_status("ok")
 				if raw != last_raw:
 					last_raw = raw
-					png = base64.b64encode(frames.ppm_to_png(raw)).decode()
+					kind, png = frames.convert(raw)
+					if kind != "fade":
+						fade_since = None
+					elif fade_since is None:
+						fade_since = time.monotonic()
+				# A backlight fade frame would show as a grey dip before the un-dimmed one; it is held back, unless
+				# "fade" frames go on so long that the screen is one (it must never freeze the picture).
+				held = kind == "fade" and time.monotonic() - fade_since < FADE_HOLD_S
+				# Compared as PNGs: a dim frame un-dims to the lit one already shown.
+				if not held and png != shown:
+					shown = png
 					with self.cond:
-						self.frame = png
+						self.frame = base64.b64encode(png).decode()
 						self.frame_seq += 1
 						self.cond.notify_all()
+				rest = MIN_FRAME_S - (time.monotonic() - began)
+				if rest > 0:
+					self._wait(rest)
 			except Busy:
 				mon = None
 				self._set_status("busy")
@@ -272,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
 		self.send_header("Cache-Control", "no-cache")
 		self.send_header("X-Accel-Buffering", "no")
 		self.end_headers()
+		# A client that stops reading must not keep its viewer slot (and the monitor) forever: a stalled write times out.
+		self.connection.settimeout(SEND_TIMEOUT_S)
 		hub.join()
 		seen_status = seen_frame = 0
 		last_write = time.monotonic()
@@ -302,7 +325,12 @@ class Handler(BaseHTTPRequestHandler):
 		except OSError:
 			pass
 		finally:
-			hub.leave()
+			if hub.leave():
+				# Nobody sees the screen any more: a button held from a closed page must not stay down.
+				try:
+					self.server.buttons.scheduler.release_all()
+				except Exception:
+					pass
 
 	def do_POST(self):
 		url = urlparse(self.path)
@@ -326,6 +354,11 @@ class EmulatorServer(ThreadingHTTPServer):
 
 	def server_close(self):
 		self.stopped.set()
+		# Best effort: the helper must not exit (SIGTERM, preview stopped) with a button down on the emulator.
+		try:
+			self.buttons.scheduler.release_all()
+		except Exception:
+			pass
 		self.hub.stop()
 		super().server_close()
 
