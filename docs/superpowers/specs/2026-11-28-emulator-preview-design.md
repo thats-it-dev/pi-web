@@ -97,8 +97,10 @@ One dump takes about 41 ms, which sets the frame rate; no extra sleep.
   press) the emulator multiplies every colour by 100/255. Lit channel values
   are 0, 85, 170, 255; dimmed ones are 0, 33/34, 66/67, 100. A frame whose
   channel values are all in the dimmed set is scaled back by 2.55 before
-  encoding. Frames in the short fade between the two states pass through
-  unchanged.
+  encoding. Frames in the short fade between the two states (values in neither
+  set) are held back, not shown; if such frames persist for more than 500 ms
+  they are shown, so a misread screen can never freeze. (Amended 2026-11-28
+  after the end-to-end check saw a grey dip about 3.5 s after each press.)
 - This works in the emulator's normal mode (`-display sdl`, which runs
   headless on the spark), so pi's `pebble install --emulator emery` needs no
   flag. Verified 2026-11-28.
@@ -167,8 +169,11 @@ under `timeout`, which ends as an error result. So the trigger is the
 emulator's existence, not the command's wording or outcome. *(my call)*
 
 The bridge listens to pi's `tool_result` events for `bash`. When the command
-text contains `pebble` or `tour.sh`, it reads the pebble tool's state file
-after the command. If that shows a live emulator (QEMU pid alive) and this
+runs `pebble install` (not `--phone`) or a `tour.sh` script, it reads the
+pebble tool's state file after the command. (Narrowed 2026-11-28 by the final
+review: any command merely containing the word, like `git log --grep pebble`,
+would otherwise let an emulator left over from a tour replace an open web
+preview.) If that shows a live emulator (QEMU pid alive) and this
 session has not auto-opened one for that platform before, the bridge opens
 the emulator preview and returns the result, error or not, with:
 
