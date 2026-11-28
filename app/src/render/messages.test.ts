@@ -226,6 +226,22 @@ describe("preview in the conversation", () => {
 		expect(out).toContain(">x<");
 		expect(out).not.toContain("h:1/<");
 	});
+	it("a bash result that auto-opened the emulator renders its tool card, then the preview card", () => {
+		const bashCall = { type: "toolCall", id: "c1", name: "bash", arguments: { command: "pebble install --emulator emery" } };
+		const preview = { url: "https://h:10601", label: "emery emulator", kind: "emulator", port: 10601, root: "emulator:emery", platform: "emery" };
+		const out = flat(renderConversation(convWith([bashCall], { content: [{ type: "text", text: "installed" }], details: { exitCode: 0, preview } })));
+		expect(out).toContain('<details class="tool ok">');
+		expect(out).toContain("preview-card");
+		expect(out).toContain("href=https://h:10601");
+		expect(out).toContain(">emery emulator<");
+		expect(out.indexOf("</details>")).toBeLessThan(out.indexOf("preview-card"));
+	});
+	it("a bash result without details.preview renders no preview card", () => {
+		const bashCall = { type: "toolCall", id: "c1", name: "bash", arguments: { command: "pebble build" } };
+		const out = flat(renderConversation(convWith([bashCall], { content: [{ type: "text", text: "built" }], details: { exitCode: 0 } })));
+		expect(out).toContain('<details class="tool ok">');
+		expect(out).not.toContain("preview-card");
+	});
 	it("renderPreviewCard renders the emulator kind like the others", () => {
 		const out = flat(renderPreviewCard({ url: "https://h:10601/", label: "emery emulator", kind: "emulator" }));
 		expect(out).toContain("href=https://h:10601/");
