@@ -70,9 +70,38 @@ export function liveEmulators(deps: EmulatorStateDeps = {}): LiveEmulator[] {
 	return out;
 }
 
-/** Whether a bash command looks Pebble-related: `pebble` as a command word or path segment, or tour.sh. */
-export function mentionsPebble(command: string): boolean {
-	return /(?<![\w.-])pebble(?![\w.-])/.test(command) || /(?<![\w.-])tour\.sh(?![\w-])/.test(command);
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+const baseName = (word: string) => word.slice(word.lastIndexOf("/") + 1);
+
+/** The words a simple command runs, after its env assignments and a `timeout [opts] <n>` wrapper. */
+function commandWords(segment: string): string[] {
+	const words = segment.split(/\s+/).filter(Boolean);
+	let i = 0;
+	while (i < words.length && /^[A-Za-z_]\w*=/.test(words[i])) i++;
+	if (words[i] === "timeout") {
+		i++;
+		while (i < words.length && words[i].startsWith("-")) i += words[i] === "-s" || words[i] === "-k" || words[i] === "--signal" || words[i] === "--kill-after" ? 2 : 1;
+		i++; // the duration
+	}
+	return words.slice(i);
+}
+
+/**
+ * Whether a bash command runs an emulator install or a tour: `pebble install` (not `--phone`, which targets the real
+ * watch) or a tour.sh script, in command position. Commands that merely mention the words (grep, git, echo, cat, a
+ * path) do not count: with an emulator left running, they would take the Preview panel from a web preview.
+ */
+export function installsToEmulator(command: string): boolean {
+	// Quoted text is an argument, never a command: `git commit -m "fix pebble install"`.
+	const unquoted = command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+	return unquoted.split(/[;&|()\n]+/).some((segment) => {
+		const [cmd, ...args] = commandWords(segment);
+		if (!cmd) return false;
+		if (baseName(cmd) === "pebble") return args[0] === "install" && !args.includes("--phone");
+		if (baseName(cmd) === "tour.sh") return true;
+		if (SHELLS.has(baseName(cmd))) return baseName(args.find((a) => !a.startsWith("-")) ?? "") === "tour.sh";
+		return false;
+	});
 }
 
 /**

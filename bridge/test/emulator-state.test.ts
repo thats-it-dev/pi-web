@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { STATE_FILE, liveEmulators, mentionsPebble, pickEmulator } from "../emulator-state.ts";
+import { STATE_FILE, installsToEmulator, liveEmulators, pickEmulator } from "../emulator-state.ts";
 
 function withState(content: string | null, fn: (path: string) => void) {
 	const dir = mkdtempSync(join(tmpdir(), "emu-state-"));
@@ -50,9 +50,37 @@ test("liveEmulators: missing file, empty file, truncated JSON, wrong shape → [
 	}
 });
 
-test("mentionsPebble", () => {
-	for (const c of ["pebble install --emulator emery", "cd watch && pebble build && pebble install", "bash pebble-ui/tools/tour.sh . emery shots steps.txt", "timeout 60 pebble install --logs", "PEBBLE_EMULATOR=gabbro ~/.local/bin/pebble install"]) assert.equal(mentionsPebble(c), true, c);
-	for (const c of ["npm test", "git log --grep pebbles", "ls", "cat docs/pebbledash.md"]) assert.equal(mentionsPebble(c), false, c);
+test("installsToEmulator: true only when the command runs an emulator install or a tour", () => {
+	for (const c of [
+		"pebble install --emulator emery",
+		"cd watch && pebble build && pebble install",
+		"bash pebble-ui/tools/tour.sh . emery shots steps.txt",
+		"timeout 60 pebble install --logs",
+		"PEBBLE_EMULATOR=gabbro ~/.local/bin/pebble install",
+		"timeout -s INT 600 pebble install --emulator emery --logs",
+		"./tour.sh . emery shots steps.txt",
+		"sh tools/tour.sh . gabbro",
+		"pebble build; pebble install",
+		"(cd watch && pebble install)",
+	]) assert.equal(installsToEmulator(c), true, c);
+	for (const c of [
+		"pebble build",
+		"pebble screenshot shot.png",
+		"pebble emu-button click select",
+		"pebble --version",
+		"pebble install --phone 1.2.3.4",
+		"git log --grep pebble",
+		"rg pebble src",
+		'echo "pebble"',
+		"cat watch/pebble/x.js",
+		"ls ~/pebble",
+		"npm test",
+		"cat docs/pebbledash.md",
+		'git commit -m "fix pebble install docs"',
+		'echo "run pebble install"',
+		"cat tools/tour.sh",
+		"rg tour.sh",
+	]) assert.equal(installsToEmulator(c), false, c);
 });
 
 test("pickEmulator: named platform wins over a newer other one; unnamed takes the newest; named-but-dead falls back to the newest live; none → null", () => {

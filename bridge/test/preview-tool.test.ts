@@ -196,7 +196,7 @@ test("after preview({ stop: true }) a later install does not reopen", async () =
 
 test("an errored bash result (timeout --logs) still opens", async () => {
 	const s = setup({}, true, [], () => 1_000_000, [live("emery")]);
-	const r = await toolResult(s, "timeout 5 pebble logs", { isError: true });
+	const r = await toolResult(s, "timeout 5 pebble install --logs", { isError: true });
 	assert.equal(r.details.preview.kind, "emulator");
 	assert.equal("isError" in r, false);
 });
@@ -212,7 +212,7 @@ test("gabbro opens once more when emery was auto-opened before", async () => {
 	]);
 });
 
-test("no live emulator → undefined; command not mentioning pebble → emulators() is never called", async () => {
+test("no live emulator → undefined; a command that installs nothing → emulators() is never called", async () => {
 	const s = setup({}, true, [], () => 1_000_000, []);
 	assert.equal(await toolResult(s, INSTALL), undefined);
 	assert.equal(s.emulatorCalls(), 1);
@@ -269,11 +269,13 @@ test("emulators() throwing → undefined", async () => {
 	assert.deepEqual(s.calls, []);
 });
 
-test("pebble install --phone with an old live emulator opens at most once", async () => {
+test("commands that only mention pebble, and a --phone install, do not open the emulator over a web preview", async () => {
 	const s = setup({}, true, [], () => 1_000_000, [live("emery")]);
-	assert.ok(await toolResult(s, "pebble install --phone 1.2.3.4"));
-	assert.equal(await toolResult(s, "pebble install --phone 1.2.3.4"), undefined);
-	assert.equal(s.calls.length, 1);
+	for (const c of ["pebble install --phone 1.2.3.4", "git log --grep pebble", "rg pebble src", 'echo "pebble"', "cat watch/pebble/x.js", "pebble --version"]) {
+		assert.equal(await toolResult(s, c), undefined, c);
+	}
+	assert.equal(s.emulatorCalls(), 0);
+	assert.deepEqual(s.calls, []);
 });
 
 test("preview({ emulator: 'emery' }) forwards to the manager and writes PREVIEW_ENTRY; resume reopens it via previewToReopen", async () => {

@@ -8,7 +8,7 @@ import type { AgentMessage, ThinkingLevel } from "../shared/src/protocol.ts";
 import { homedir } from "node:os";
 import { Type } from "typebox";
 import { socketPath } from "./client.ts";
-import { type LiveEmulator, liveEmulators, mentionsPebble, pickEmulator } from "./emulator-state.ts";
+import { type LiveEmulator, installsToEmulator, liveEmulators, pickEmulator } from "./emulator-state.ts";
 import { BridgeSession, type CtxLike, type PiLike } from "./session.ts";
 import { PreviewManager, STATUS_KEY, defaultDeps, type PreviewParams } from "./preview.ts";
 import { registerSearchTool } from "./search-tool.ts";
@@ -120,13 +120,13 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 		manager ??= new PreviewManager(defaultDeps(homedir()));
 		void manager.run(params, ctx.cwd, ctx.sessionManager.getSessionId()).then(() => ctx.ui.setStatus(STATUS_KEY, manager?.statusText()));
 	});
-	// The first bash command that leaves a Pebble emulator running opens its preview, carried in the result so the app
+	// The first emulator install or tour of a session (per platform) opens the emulator's preview, carried in the result so the app
 	// shows it. Never fails or alters the bash result beyond adding the preview: an install must not depend on it.
 	pi.on("tool_result", async (event, ctx) => {
 		try {
 			if (env.PI_SUBAGENT_CHILD || event.toolName !== "bash") return undefined;
 			const command = event.input?.command;
-			if (typeof command !== "string" || !mentionsPebble(command)) return undefined;
+			if (typeof command !== "string" || !installsToEmulator(command)) return undefined;
 			const picked = pickEmulator(command, emulators());
 			if (!picked) return undefined;
 			const platform = picked.platform;
