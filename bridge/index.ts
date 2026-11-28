@@ -39,6 +39,8 @@ export interface BridgeOptions {
 export const PREVIEW_ENTRY = "pi-web-preview";
 /** Marks a platform whose emulator preview the bash hook already opened in this session, so it opens once per platform. */
 export const EMULATOR_AUTO_ENTRY = "pi-web-emulator-auto";
+/** Failed auto-opens of one platform's emulator after which the bash hook stops trying in this process. */
+export const MAX_FAILED_AUTO_OPENS = 2;
 /** A preview older than this is not reopened on resume: the mockup or branch it showed has moved on. */
 export const PREVIEW_REOPEN_MS = 24 * 60 * 60 * 1000;
 
@@ -63,6 +65,8 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 	const emulators = opts.emulators ?? liveEmulators;
 	// Platforms opened or being opened by the hook in this process: an entry appended this turn may not be readable yet.
 	const autoOpened = new Set<string>();
+	// Failed auto-opens per platform: each adds a line to the result and can wait 30 s, so the hook gives up after a few.
+	const failedOpens = new Map<string, number>();
 	// Lazy: loading the extension must not touch tailscale or the filesystem.
 	let manager: PreviewManager | undefined = opts.preview;
 	let lastCtx: CtxLike | undefined;
@@ -107,7 +111,14 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 			ctx.ui.setStatus(STATUS_KEY, manager.statusText());
 			const details = (result as { details?: { url?: unknown; stopped?: unknown } }).details;
 			if (details?.stopped) pi.appendEntry(PREVIEW_ENTRY, { stopped: true });
-			else if (typeof details?.url === "string") pi.appendEntry(PREVIEW_ENTRY, { params, at: now() });
+			else if (typeof details?.url === "string") {
+				// An emulator opened by hand counts as opened for the hook too: after a stop, installs leave the panel alone.
+				if (typeof params.emulator === "string" && !autoOpened.has(params.emulator)) {
+					autoOpened.add(params.emulator);
+					pi.appendEntry(EMULATOR_AUTO_ENTRY, { platform: params.emulator });
+				}
+				pi.appendEntry(PREVIEW_ENTRY, { params, at: now() });
+			}
 			return result;
 		},
 	});
@@ -124,17 +135,19 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 	// shows it. Never fails or alters the bash result beyond adding the preview: an install must not depend on it.
 	pi.on("tool_result", async (event, ctx) => {
 		try {
-			if (env.PI_SUBAGENT_CHILD || event.toolName !== "bash") return undefined;
+			// A nested call (a subagent tool's own bash) is not a conversation message: the app would never see its preview.
+			if (env.PI_SUBAGENT_CHILD || event.toolName !== "bash" || event.parentToolCallId) return undefined;
 			const command = event.input?.command;
 			if (typeof command !== "string" || !installsToEmulator(command)) return undefined;
 			const picked = pickEmulator(command, emulators());
 			if (!picked) return undefined;
 			const platform = picked.platform;
+			if (autoOpened.has(platform) || (failedOpens.get(platform) ?? 0) >= MAX_FAILED_AUTO_OPENS) return undefined;
 			const recorded = ctx.sessionManager.getEntries().some((raw) => {
 				const e = raw as { type?: string; customType?: string; data?: { platform?: string } };
 				return e.type === "custom" && e.customType === EMULATOR_AUTO_ENTRY && e.data?.platform === platform;
 			});
-			if (recorded || autoOpened.has(platform)) return undefined;
+			if (recorded) return undefined;
 			autoOpened.add(platform);
 			lastCtx = ctx;
 			const params: PreviewParams = { emulator: platform };
@@ -147,13 +160,19 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 					content?: Array<{ text?: string }>;
 					details?: { url?: unknown };
 				};
-				ctx.ui.setStatus(STATUS_KEY, manager.statusText());
 				if (result.isError || typeof result.details?.url !== "string") {
 					text = result.content?.[0]?.text ?? "no details";
+					try {
+						ctx.ui.setStatus(STATUS_KEY, manager.statusText());
+					} catch {}
 				} else {
 					preview = result.details;
 					pi.appendEntry(EMULATOR_AUTO_ENTRY, { platform });
 					pi.appendEntry(PREVIEW_ENTRY, { params, at: now() });
+					// The preview is open: a status failure must not turn this into a "could not be opened".
+					try {
+						ctx.ui.setStatus(STATUS_KEY, manager.statusText());
+					} catch {}
 					return {
 						content: [
 							...event.content,
@@ -168,8 +187,9 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 			} catch (err) {
 				text = err instanceof Error ? err.message : String(err);
 			}
-			autoOpened.delete(platform); // a failed open is tried again by the next install
-			return { content: [...event.content, { type: "text", text: `(The emulator preview could not be opened: ${text}.)` }] };
+			autoOpened.delete(platform); // a failed open is tried again by the next install, up to MAX_FAILED_AUTO_OPENS
+			failedOpens.set(platform, (failedOpens.get(platform) ?? 0) + 1);
+			return { content: [...event.content, { type: "text", text: `(The emulator preview could not be opened: ${text}${text.endsWith(".") ? "" : "."})` }] };
 		} catch {
 			return undefined;
 		}
