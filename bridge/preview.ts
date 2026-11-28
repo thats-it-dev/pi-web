@@ -4,7 +4,8 @@
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { freeLocalPort, isListening, pickServePort, SERVE_PORT_MAX, SERVE_PORT_MIN } from "./ports.ts";
 import { startStaticServer, type StaticServer } from "./static-server.ts";
 import { Tailscale } from "./tailscale.ts";
@@ -13,15 +14,19 @@ export interface PreviewParams {
 	cwd?: string;
 	dir?: string;
 	file?: string;
+	/** A Pebble platform name (emery, gabbro, ...): show the running emulator. */
+	emulator?: string;
 	stop?: boolean;
 }
-export type PreviewKind = "dev" | "static";
+export type PreviewKind = "dev" | "static" | "emulator";
 export interface PreviewDetails {
 	url: string;
 	label: string;
 	kind: PreviewKind;
 	port: number;
 	root: string;
+	/** The emulator kind only. */
+	platform?: string;
 }
 export interface PreviewStopped {
 	stopped: true;
@@ -43,6 +48,8 @@ export interface PreviewDeps {
 	startStatic: (root: string) => Promise<StaticServer>;
 	/** Detached `npm run dev -- --host 127.0.0.1 --port <port> --strictPort`, output to `log`. */
 	spawnDev: (cwd: string, port: number, host: string, log: string) => DevProcess;
+	/** Detached emulator helper (bridge/emulator/server.py) on 127.0.0.1:<port>, output to `log`; null when there is no pebble tool. */
+	spawnEmulator: (platform: string, port: number, log: string) => DevProcess | null;
 	/** True once GET http://127.0.0.1:<port>/ answers with a status < 500. */
 	waitHealthy: (port: number, timeoutMs: number) => Promise<boolean>;
 	/** This process's folder for dev logs and pgid files: <stateDir>/<pid>. */
@@ -106,6 +113,9 @@ function errorResult(message: string): ToolResult {
 }
 
 function openText(prefix: string, d: PreviewDetails): string {
+	if (d.kind === "emulator") {
+		return `Emulator ${prefix.toLowerCase()} ${d.url} (${d.platform} emulator, live screen and buttons). Michael sees it in pi-web's Preview panel and it follows later installs; no need to call preview again.`;
+	}
 	const what = d.kind === "dev" ? "dev server" : "static folder";
 	return `${prefix} ${d.url} (${d.label}, ${what} with live reload). Michael sees it in pi-web's Preview panel: tell him to take a look and ask what to change, then end your turn.`;
 }
@@ -229,6 +239,7 @@ export class PreviewManager {
 				await this.stopNow();
 				return { content: text("Preview stopped."), details: { stopped: true } };
 			}
+			if (params.emulator !== undefined) return await this.runEmulator(params.emulator);
 			if (params.cwd !== undefined) return await this.runDev(this.abs(sessionCwd, params.cwd));
 			if (params.dir !== undefined) {
 				const root = this.abs(sessionCwd, params.dir);
@@ -258,46 +269,68 @@ export class PreviewManager {
 		}
 		const host = await this.deps.tailscale.host();
 		return this.expose(root, basename(root), "dev", host, "", async (servePort) => {
-			const localPort = await this.deps.freeLocalPort();
-			const logDir = this.deps.logDir;
-			mkdirSync(logDir, { recursive: true });
-			const log = join(logDir, `preview-${servePort}.log`);
-			const proc = this.deps.spawnDev(root, localPort, host, log);
-			const kill = () => {
-				proc.kill();
-				rmSync(pgidFile(logDir, localPort), { force: true });
-			};
-			let exited = false;
-			proc.exited.then(
-				() => (exited = true),
-				() => (exited = true),
-			);
-			this.starting = kill;
-			let healthy;
-			try {
-				healthy = await Promise.race([
-					this.deps.waitHealthy(localPort, HEALTH_TIMEOUT_MS),
-					proc.exited.then(
-						() => false,
-						() => false,
-					),
-				]);
-			} finally {
-				this.starting = null;
-			}
-			if (!healthy) {
-				kill();
-				const tail = readTail(log, LOG_TAIL_LINES);
-				const why = exited ? "exited before it answered" : `did not answer within ${HEALTH_TIMEOUT_MS / 1000}s`;
-				throw new Error(`The dev server in ${root} ${why}.${tail ? `\nLast log lines:\n${tail}` : ""}`);
-			}
-			return {
-				localPort,
-				close: async () => kill(),
-				killNow: kill,
-				onExit: proc.exited,
-			};
+			return this.startHelper(servePort, `The dev server in ${root}`, (localPort, log) => this.deps.spawnDev(root, localPort, host, log));
 		});
+	}
+
+	private async runEmulator(platform: string): Promise<ToolResult> {
+		const root = `emulator:${platform}`;
+		const cur = this.active;
+		if (cur && !cur.dead && cur.details.root === root && (await this.deps.isListening(cur.localPort))) {
+			return { content: text(openText("Preview already open at", cur.details)), details: { ...cur.details } };
+		}
+		const host = await this.deps.tailscale.host();
+		return this.expose(root, `${platform} emulator`, "emulator", host, "/", (servePort) =>
+			this.startHelper(servePort, "The emulator helper", (localPort, log) => {
+				const proc = this.deps.spawnEmulator(platform, localPort, log);
+				if (!proc) throw new Error("The pebble tool is not installed, so there is no emulator to show.");
+				return proc;
+			}),
+			{ platform },
+		);
+	}
+
+	/** Spawns a helper process on a free local port, waits for it to answer, and wires its kill/exit for expose(). */
+	private async startHelper(servePort: number, what: string, spawnIt: (localPort: number, log: string) => DevProcess): Promise<Started> {
+		const localPort = await this.deps.freeLocalPort();
+		const logDir = this.deps.logDir;
+		mkdirSync(logDir, { recursive: true });
+		const log = join(logDir, `preview-${servePort}.log`);
+		const proc = spawnIt(localPort, log);
+		const kill = () => {
+			proc.kill();
+			rmSync(pgidFile(logDir, localPort), { force: true });
+		};
+		let exited = false;
+		proc.exited.then(
+			() => (exited = true),
+			() => (exited = true),
+		);
+		this.starting = kill;
+		let healthy;
+		try {
+			healthy = await Promise.race([
+				this.deps.waitHealthy(localPort, HEALTH_TIMEOUT_MS),
+				proc.exited.then(
+					() => false,
+					() => false,
+				),
+			]);
+		} finally {
+			this.starting = null;
+		}
+		if (!healthy) {
+			kill();
+			const tail = readTail(log, LOG_TAIL_LINES);
+			const why = exited ? "exited before it answered" : `did not answer within ${HEALTH_TIMEOUT_MS / 1000}s`;
+			throw new Error(`${what} ${why}.${tail ? `\nLast log lines:\n${tail}` : ""}`);
+		}
+		return {
+			localPort,
+			close: async () => kill(),
+			killNow: kill,
+			onExit: proc.exited,
+		};
 	}
 
 	private async runStatic(root: string, label: string, path: string): Promise<ToolResult> {
@@ -357,6 +390,7 @@ export class PreviewManager {
 		host: string,
 		path: string,
 		start: (servePort: number) => Promise<Started>,
+		extra: Partial<PreviewDetails> = {},
 	): Promise<ToolResult> {
 		await this.stopNow();
 		this.reapOrphans();
@@ -405,7 +439,7 @@ export class PreviewManager {
 			await ts.remove(port).catch(() => {});
 			return errorResult(`The preview server on 127.0.0.1:${started.localPort} is not answering, so the preview is not open. Call preview again; if it fails twice, tell Michael.`);
 		}
-		const details: PreviewDetails = { url: `https://${host}:${port}${path}`, label, kind, port, root };
+		const details: PreviewDetails = { url: `https://${host}:${port}${path}`, label, kind, port, root, ...extra };
 		const active: Active = { ...started, details, dead: false };
 		this.active = active;
 		started.onExit?.then(
@@ -453,21 +487,51 @@ export async function waitHealthy(port: number, timeoutMs: number, intervalMs = 
 }
 
 /**
- * Starts `npm run dev -- --host 127.0.0.1 --port <port> --strictPort` in its own process group and
- * records the group id in pgidFile(dirname(log), port), removed again when the process exits.
- * kill() signals the whole group, and is a no-op once the process has exited so a recycled
- * group id is never signalled.
+ * Starts `npm run dev -- --host 127.0.0.1 --port <port> --strictPort` via spawnDetached.
  */
 export function spawnDev(cwd: string, port: number, host: string, log: string): DevProcess {
+	return spawnDetached("npm", ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { cwd, env: { ...process.env, __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: host } }, log, port);
+}
+
+/**
+ * The interpreter named in the shebang of the first `pebble` on PATH (the pebble tool's own Python,
+ * which has its emulator libraries), or null when there is no pebble or it has no shebang.
+ */
+export function pebbleInterpreter(pathEnv: string | undefined = process.env.PATH): string | null {
+	for (const dir of (pathEnv ?? "").split(delimiter)) {
+		if (!dir) continue;
+		const file = join(dir, "pebble");
+		if (!isFile(file)) continue;
+		let head: string;
+		try {
+			head = readFileSync(file, "utf8").slice(0, 256);
+		} catch {
+			return null;
+		}
+		return /^#!\s*(\S+)/.exec(head)?.[1] ?? null;
+	}
+	return null;
+}
+
+const EMULATOR_HELPER = fileURLToPath(new URL("./emulator/server.py", import.meta.url));
+
+/** Starts the emulator helper with the pebble tool's Python, like spawnDev; null when there is no pebble tool. */
+export function spawnEmulator(platform: string, port: number, log: string): DevProcess | null {
+	const python = pebbleInterpreter();
+	if (!python) return null;
+	return spawnDetached(python, [EMULATOR_HELPER, "--platform", platform, "--port", String(port)], { env: process.env }, log, port);
+}
+
+/**
+ * Runs a command in its own process group, output to `log`, and records the group id in
+ * pgidFile(dirname(log), port), removed again when the process exits. kill() signals the whole
+ * group, and is a no-op once the process has exited so a recycled group id is never signalled.
+ */
+function spawnDetached(cmd: string, args: string[], opts: { cwd?: string; env: NodeJS.ProcessEnv }, log: string, port: number): DevProcess {
 	const fd = openSync(log, "w");
 	let child;
 	try {
-		child = spawn("npm", ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
-			cwd,
-			detached: true,
-			stdio: ["ignore", fd, fd],
-			env: { ...process.env, __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: host },
-		});
+		child = spawn(cmd, args, { ...opts, detached: true, stdio: ["ignore", fd, fd] });
 	} finally {
 		closeSync(fd);
 	}
@@ -512,6 +576,7 @@ export function defaultDeps(home: string): PreviewDeps {
 		isListening,
 		startStatic: startStaticServer,
 		spawnDev,
+		spawnEmulator,
 		waitHealthy: (port, timeoutMs) => waitHealthy(port, timeoutMs),
 		logDir: join(defaultStateDir(), String(process.pid)),
 		stateDir: defaultStateDir(),

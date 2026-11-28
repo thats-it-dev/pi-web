@@ -87,6 +87,40 @@ function fakeSpawn(opts: { listen?: boolean; logLines?: string[] } = {}) {
 	return { spawnDev, spawned };
 }
 
+interface SpawnedEmulator {
+	platform: string;
+	port: number;
+	log: string;
+	server: Server;
+	killed: boolean;
+}
+
+/** spawnEmulator that runs a real node:http server in-process, like the helper's `GET /` 200. */
+function fakeEmulator(opts: { listen?: boolean; exitAtOnce?: boolean } = {}) {
+	const spawned: SpawnedEmulator[] = [];
+	const spawnEmulator: PreviewDeps["spawnEmulator"] = (platform, port, log) => {
+		writeFileSync(log, `helper log for ${platform}\nbind failed\n`);
+		const server = createServer((_req, res) => res.end("<html><body>emulator</body></html>"));
+		if (opts.listen !== false) server.listen(port, "127.0.0.1");
+		let exit!: (code: number | null) => void;
+		const exited = new Promise<number | null>((r) => (exit = r));
+		if (opts.exitAtOnce) exit(1);
+		const rec: SpawnedEmulator = { platform, port, log, server, killed: false };
+		spawned.push(rec);
+		return {
+			pid: 2000 + spawned.length,
+			kill() {
+				rec.killed = true;
+				server.close();
+				server.closeAllConnections();
+				exit(null);
+			},
+			exited,
+		};
+	};
+	return { spawnEmulator, emulators: spawned };
+}
+
 function setup(
 	over: Partial<PreviewDeps> = {},
 	spawnOpts: Parameters<typeof fakeSpawn>[0] = {},
@@ -95,6 +129,7 @@ function setup(
 ) {
 	const tail = fakeTailscale(serve, onAdd);
 	const fs = fakeSpawn(spawnOpts);
+	const em = fakeEmulator();
 	const logDir = join(scratch, `logs-${++seq}`);
 	const deps: PreviewDeps = {
 		tailscale: tail.ts,
@@ -102,6 +137,7 @@ function setup(
 		isListening,
 		startStatic: startStaticServer,
 		spawnDev: fs.spawnDev,
+		spawnEmulator: em.spawnEmulator,
 		waitHealthy: (port, timeoutMs) => waitHealthy(port, Math.min(timeoutMs, 3000), 25),
 		logDir,
 		stateDir: join(scratch, `state-${++seq}`),
@@ -110,7 +146,7 @@ function setup(
 	};
 	const mgr = new PreviewManager(deps);
 	after(() => mgr.stop());
-	return { mgr, deps, ...tail, ...fs };
+	return { mgr, deps, ...tail, ...fs, ...em };
 }
 
 const adds = (calls: string[]) => calls.filter((c) => c.startsWith("tailscale serve --bg"));
@@ -545,4 +581,108 @@ test("a server that does not answer on its port is an error, never \"Preview ope
 	assert.match(res.content[0].text, /not answering, so the preview is not open/);
 	assert.equal(mgr.current(), null);
 	assert.deepEqual([...serve.keys()], [], "the claimed port was given back");
+});
+
+const EMULATOR_TEXT =
+	/^Emulator preview open at https:\/\/spark-713a\.tail9274fa\.ts\.net:10600\/ \(emery emulator, live screen and buttons\)\. Michael sees it in pi-web's Preview panel and it follows later installs; no need to call preview again\.$/;
+
+test("emulator: spawns the helper on a free local port, claims a serve port, returns kind emulator", async () => {
+	const { mgr, calls, emulators, serve } = setup();
+	const res = await mgr.run({ emulator: "emery" }, scratch, "s1");
+	assert.equal(res.isError, undefined);
+	assert.deepEqual(res.details, {
+		url: `https://${HOST}:10600/`,
+		label: "emery emulator",
+		kind: "emulator",
+		port: 10600,
+		root: "emulator:emery",
+		platform: "emery",
+	});
+	assert.match(res.content[0].text, EMULATOR_TEXT);
+	assert.equal(emulators.length, 1);
+	assert.equal(emulators[0].platform, "emery");
+	assert.deepEqual(adds(calls), [`tailscale serve --bg --https=10600 http://127.0.0.1:${emulators[0].port}`]);
+	assert.equal(serve.get(10600), emulators[0].port);
+	assert.deepEqual(mgr.current(), res.details);
+	await mgr.stop();
+});
+
+test("emulator: already open for the same platform and still listening → 'already open', no second spawn", async () => {
+	const { mgr, calls, emulators } = setup();
+	const first = await mgr.run({ emulator: "emery" }, scratch, "s1");
+	const second = await mgr.run({ emulator: "emery" }, scratch, "s1");
+	assert.equal(emulators.length, 1);
+	assert.ok(second.content[0].text.startsWith("Emulator preview already open at"), second.content[0].text);
+	assert.deepEqual(second.details, first.details);
+	assert.equal(adds(calls).length, 1);
+	await mgr.stop();
+});
+
+test("emulator: another platform replaces it (old helper killed, its serve entry removed)", async () => {
+	const { mgr, calls, emulators, serve } = setup();
+	await mgr.run({ emulator: "emery" }, scratch, "s1");
+	const res = await mgr.run({ emulator: "gabbro" }, scratch, "s1");
+	assert.equal(emulators.length, 2);
+	assert.equal(emulators[0].killed, true);
+	assert.ok(calls.includes("tailscale serve --https=10600 off"));
+	assert.equal((res.details as PreviewDetails).platform, "gabbro");
+	assert.equal(mgr.current()?.root, "emulator:gabbro");
+	assert.deepEqual([...serve.keys()], [10600]);
+	assert.equal(serve.get(10600), emulators[1].port);
+	await mgr.stop();
+});
+
+test("emulator: replaces an open dev preview, and a dev preview replaces it", async () => {
+	const { mgr, spawned, emulators, serve } = setup();
+	await mgr.run({ cwd: viteApp() }, scratch, "s1");
+	await mgr.run({ emulator: "emery" }, scratch, "s1");
+	assert.equal(spawned[0].killed, true);
+	assert.equal(mgr.current()?.kind, "emulator");
+	assert.deepEqual([...serve.keys()], [10600]);
+	await mgr.run({ cwd: viteApp() }, scratch, "s1");
+	assert.equal(emulators[0].killed, true);
+	assert.equal(mgr.current()?.kind, "dev");
+	assert.deepEqual([...serve.keys()], [10600]);
+	await mgr.stop();
+});
+
+test("emulator: no pebble tool (spawnEmulator → null) → isError 'The pebble tool is not installed, so there is no emulator to show.'", async () => {
+	const { mgr, calls } = setup({ spawnEmulator: () => null });
+	const res = await mgr.run({ emulator: "emery" }, scratch, "s1");
+	assert.equal(res.isError, true);
+	assert.equal(res.content[0].text, "The pebble tool is not installed, so there is no emulator to show.");
+	assert.equal(adds(calls).length, 0);
+	assert.equal(mgr.current(), null);
+});
+
+test("emulator: helper exits before it answers → error with the log tail, no serve entry left", async () => {
+	const em = fakeEmulator({ listen: false, exitAtOnce: true });
+	const { mgr, calls, serve } = setup({ spawnEmulator: em.spawnEmulator });
+	const res = await mgr.run({ emulator: "emery" }, scratch, "s1");
+	assert.equal(res.isError, true);
+	assert.match(res.content[0].text, /exited before it answered/);
+	assert.ok(res.content[0].text.endsWith("bind failed"), res.content[0].text);
+	assert.equal(adds(calls).length, 0);
+	assert.equal(serve.size, 0);
+	assert.equal(mgr.current(), null);
+});
+
+test("emulator: killNow kills the helper and removes the serve entry synchronously", async () => {
+	const serve = new Map<number, number>();
+	const tail = fakeTailscale(serve, undefined, true);
+	const { mgr, emulators } = setup({ tailscale: tail.ts });
+	await mgr.run({ emulator: "emery" }, scratch, "s1");
+	assert.equal(serve.has(10600), true);
+	mgr.killNow();
+	assert.equal(emulators[0].killed, true);
+	assert.equal(serve.has(10600), false, "the entry is gone before any await");
+});
+
+test("emulator: an unknown platform name is passed through (no allow-list)", async () => {
+	const { mgr, emulators } = setup();
+	const res = await mgr.run({ emulator: "zorp" }, scratch, "s1");
+	assert.equal(res.isError, undefined);
+	assert.equal(emulators[0].platform, "zorp");
+	assert.equal((res.details as PreviewDetails).label, "zorp emulator");
+	await mgr.stop();
 });
