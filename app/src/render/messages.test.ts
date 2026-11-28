@@ -226,6 +226,11 @@ describe("preview in the conversation", () => {
 		expect(out).toContain(">x<");
 		expect(out).not.toContain("h:1/<");
 	});
+	it("renderPreviewCard renders the emulator kind like the others", () => {
+		const out = flat(renderPreviewCard({ url: "https://h:10601/", label: "emery emulator", kind: "emulator" }));
+		expect(out).toContain("href=https://h:10601/");
+		expect(out).toContain(">emery emulator<");
+	});
 });
 
 describe("routed thinking level per reply", () => {

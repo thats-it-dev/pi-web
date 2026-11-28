@@ -1,10 +1,10 @@
 import { LitElement, type PropertyValues, css, html, nothing } from "lit";
 import { EXPAND_ICON, EXTERNAL_LINK_ICON, REFRESH_ICON, X_ICON, sharedStyles } from "@thatsit/kit";
 import type { PreviewState } from "../../../shared/src/preview.ts";
-import { type AsideSize, POLL_MS, type PreviewMode, VIEWPORTS, type Viewport, nextPollDelay, shouldReload, stageFor } from "../lib/preview-ui.ts";
+import { type AsideSize, POLL_MS, type PreviewMode, VIEWPORTS, type Viewport, hasViewports, nextPollDelay, shouldReload, stageFor } from "../lib/preview-ui.ts";
 import { previewCardStyles, renderPreviewCard } from "../render/messages.ts";
 
-const KIND_LABEL = { dev: "dev server", static: "static", pages: "Pages" } as const;
+const KIND_LABEL = { dev: "dev server", static: "static", pages: "Pages", emulator: "emulator" } as const;
 
 // The Preview tab: a header strip (url, viewport presets, reload, snap, pop-out), the app in an iframe and a status
 // line with the server's health. On a phone (mode "card") there is no iframe: the card from the reply plus the status.
@@ -164,7 +164,7 @@ export class PiPreviewPanel extends LitElement {
 				${full ? html`<button class="btn ghost" @click=${() => this.emit("pi-preview-back")}>Back to chat</button>` : nothing}
 				${p.label ? html`<span class="name">${p.label}</span>` : nothing}
 				<code title=${p.url}>${p.url}</code>
-				${full
+				${full || !hasViewports(p.kind)
 					? nothing
 					: html`<div class="seg" role="group" aria-label="Viewport">
 							${VIEWPORTS.map((v) => html`<button class=${v === this.viewport ? "on" : ""} aria-pressed=${v === this.viewport} @click=${() => (this.viewport = v)}>${v}</button>`)}
@@ -184,7 +184,7 @@ export class PiPreviewPanel extends LitElement {
 		const { w, h } = this.stage;
 		let style = "width:100%;height:100%";
 		if (w > 0 && h > 0) {
-			const s = stageFor(full ? "fit" : this.viewport, w, h);
+			const s = stageFor(full || !hasViewports(p.kind) ? "fit" : this.viewport, w, h);
 			style = `width:${s.width}px;height:${s.height}px;transform:scale(${s.scale})`;
 		}
 		return html`<iframe title=${`Preview of ${p.label}`} src=${p.url} referrerpolicy="no-referrer" style=${style}></iframe>`;

@@ -1,5 +1,7 @@
 // Pure UI logic for the Preview tab: layout mode, viewport stage scaling,
 // aside size cycle and tab persistence parsing.
+import type { PreviewKind } from "../../../shared/src/preview.ts";
+
 export type PreviewMode = "card" | "fullscreen" | "panel";
 export const PHONE_MAX_W = 599; // < 600 is a phone
 export const TABLET_MAX_W = 899; // 600-899 is a tablet
@@ -8,6 +10,11 @@ export function previewMode(width: number): PreviewMode {
 	if (width <= PHONE_MAX_W) return "card";
 	if (width <= TABLET_MAX_W) return "fullscreen";
 	return "panel";
+}
+
+/** The emulator's page sizes itself to the watch screen, so width presets mean nothing for it. */
+export function hasViewports(kind: PreviewKind): boolean {
+	return kind !== "emulator";
 }
 
 export type Viewport = "fit" | "390" | "768";

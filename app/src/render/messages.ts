@@ -126,7 +126,7 @@ function renderShowImage(call: ToolCall, image: ImageContent, loader: ImageLoade
 	</figure>`;
 }
 
-type PreviewCard = { url: string; label: string; kind: "dev" | "static" | "pages" };
+type PreviewCard = { url: string; label: string; kind: "dev" | "static" | "pages" | "emulator" };
 
 // A finished preview call: a card with an Open button (the app focuses the Preview tab; a phone follows the link) and
 // the preview's label. The host is not shown: the card is what Michael taps, and the URL made it wider than a phone.
