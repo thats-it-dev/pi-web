@@ -25,8 +25,9 @@ class PressScheduler:
 			wait = self._last_change + GAP_S - self._clock()
 			if wait > 0:
 				self._sleep(wait)
-		self._mask = mask
+		# Send first: if it raises (emulator restarting) nothing is recorded as delivered.
 		self._send(mask)
+		self._mask = mask
 		self._last_change = self._clock()
 
 	def _push(self, name: str) -> None:

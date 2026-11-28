@@ -65,6 +65,24 @@ class PressSchedulerTest(unittest.TestCase):
 		self.f.sched.expire()
 		self.assertEqual(self.f.sent[-1][1], 0)
 
+	def test_failed_send_leaves_state_untouched(self):
+		fail = [True]
+		sent = []
+
+		def send(mask):
+			if fail[0]:
+				raise OSError("emulator gone")
+			sent.append(mask)
+
+		sched = presses.PressScheduler(send, clock=lambda: self.f.now, sleep=self.f.sleep)
+		with self.assertRaises(OSError):
+			sched.push("up")
+		sched.release("up")
+		self.assertEqual(sent, [])
+		fail[0] = False
+		sched.push("up")
+		self.assertEqual(sent, [2])
+
 	def test_unknown_button(self):
 		for call in (self.f.sched.click, self.f.sched.push, self.f.sched.release):
 			with self.assertRaises(KeyError):
