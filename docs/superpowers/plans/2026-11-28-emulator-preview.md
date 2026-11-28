@@ -352,3 +352,24 @@ No product code. Do not start a second hub and do not touch the live one; drive 
 - [ ] **Step 5:** Append the results (the measured numbers and any failure) to this plan file under a new heading `## E2E results`, and commit `docs: emulator preview e2e results`.
 
 Deploy (Michael's call, not part of this plan): merge, pull the main checkout, restart the hub, Pages deploy for the app change, then one real pi session on a Pebble app.
+
+## E2E results
+
+Run on the spark, 2026-11-28, emery emulator with ui-patterns-alloy, helper started through `PreviewManager.run({ emulator: "emery" })` (real `tailscale serve` on port 10600), driven by headless Chromium over the tailnet URL.
+
+| Check | Result |
+| --- | --- |
+| `npm test`, `npm run typecheck` | PASS (all workspaces 0 fail; 554 of 555 bridge tests pass, the rest skipped) |
+| Screen at 2x, bright after 10 s idle | PASS (400x456 css for a 200x228 frame; one transient mid-fade frame ~3.5 s after a tap, then bright again) |
+| PIN: 17 fast taps Up, Select, 13 fast taps Up | PASS (reads 7 and 3) |
+| Hold Up 1 s | PASS (digit 4 became 3, nine increments) |
+| Tap to first frame after 5 s still | PASS (5 runs, 114-122 ms from pointerdown, 71-81 ms from pointerup) |
+| `pebble screenshot` while the page is open | PASS (0.8 s) |
+| `pebble kill` | PASS ("Emulator is not running" within 2 ms of the next poll; frames back 2.0 s after `pebble install`, no reload) |
+| Second helper, same emulator | PASS (shows "This emulator is being shown in another session"; takes over 2.07 s after the first page closes) |
+| Helper CPU, one page watching | PASS (still screen 0.5%; Progress Bar ~24 frames/s 3.5%; Text Animation 5 frames/5 s 0.5%) |
+| Layout | PASS (320 px: four buttons in one row below the 1x screen, no horizontal scroll; 900x700: 2x screen, Back left, Up/Select/Down right) |
+| Emulator alive 11+ min after the tour started | PASS (QEMU and pypkjs alive and answering screenshots 11.5 min in, after the tour's 600 s `pebble install --logs` had ended) |
+| `run({ stop: true })` | PASS (no 106xx serve entry left, helper gone, emulator still running) |
+
+No failures. The control link did not wedge. The 11-minute check ran before the `pebble kill` check.
