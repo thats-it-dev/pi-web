@@ -46,14 +46,13 @@
 		gap: var(--gap);
 		padding: var(--pad);
 	}
-	@media (max-width: 339px) {
-		.watch {
-			grid-template-columns: repeat(4, 1fr);
-			grid-template-areas: "screen screen screen screen" "back up select down";
-			justify-items: center;
-			width: 100%;
-			box-sizing: border-box;
-		}
+	/* Set by fit() when the screen and both button columns do not fit side by side at 1×. */
+	.watch.narrow {
+		grid-template-columns: repeat(4, 1fr);
+		grid-template-areas: "screen screen screen screen" "back up select down";
+		justify-items: center;
+		width: 100%;
+		box-sizing: border-box;
 	}
 	#screen {
 		grid-area: screen;
@@ -110,6 +109,7 @@
 </div>
 <script type="module">
 	import { createGestures } from "./gesture.js";
+	import { layoutFor } from "./layout.js";
 
 	const STATUS_TEXT = {
 		"not-running": "Emulator is not running",
@@ -121,22 +121,23 @@
 	const watch = document.getElementById("watch");
 
 	// Relative URLs: the page is served under a path prefix behind the hub's proxy.
+	// keepalive: the release sent from pagehide must outlive the page, or the button stays down.
 	const gestures = createGestures({
-		post: (action, name) => fetch(`${action}?b=${name}`, { method: "POST" }),
+		post: (action, name) => fetch(`${action}?b=${name}`, { method: "POST", keepalive: true }),
 	});
 
-	// Drawing size: the largest of 1x/2x/3x that fits beside the buttons (below them when narrow).
+	// Layout and drawing size from the frame's real size: beside the buttons when they fit at 1×, else above them.
 	function fit() {
 		const w = img.naturalWidth;
 		const h = img.naturalHeight;
 		if (!w) return;
 		const css = getComputedStyle(document.documentElement);
 		const px = (name) => parseFloat(css.getPropertyValue(name));
-		const narrow = innerWidth < 340;
-		const availW = innerWidth - 2 * px("--pad") - (narrow ? 0 : 2 * (px("--btn-w") + px("--gap")));
-		const availH = innerHeight - 2 * px("--pad") - (narrow ? px("--btn-h") + px("--gap") : 0);
-		let scale = 1;
-		for (const s of [2, 3]) if (w * s <= availW && h * s <= availH) scale = s;
+		const { narrow, scale } = layoutFor({
+			frameW: w, frameH: h, viewW: innerWidth, viewH: innerHeight,
+			btn: px("--btn-w"), btnH: px("--btn-h"), gap: px("--gap"), pad: px("--pad"),
+		});
+		watch.classList.toggle("narrow", narrow);
 		screen.style.width = `${w * scale}px`;
 		screen.style.height = `${h * scale}px`;
 		screen.classList.toggle("round", w === 260 && h === 260);
@@ -144,15 +145,28 @@
 	img.addEventListener("load", fit);
 	addEventListener("resize", fit);
 
-	const events = new EventSource("frames");
-	events.addEventListener("frame", (e) => {
-		img.src = `data:image/png;base64,${e.data}`;
-		img.hidden = false;
+	// Only a visible page streams: an open stream holds the QEMU monitor (other sessions see "busy") and keeps the
+	// helper dumping the screen, so a hidden or background page lets go and opens a new stream when shown again.
+	let events = null;
+	function openStream() {
+		if (events) return;
+		events = new EventSource("frames");
+		events.addEventListener("frame", (e) => {
+			img.src = `data:image/png;base64,${e.data}`;
+			img.hidden = false;
+		});
+		events.addEventListener("status", (e) => {
+			statusBox.textContent = STATUS_TEXT[e.data] ?? "";
+			statusBox.classList.toggle("shown", e.data in STATUS_TEXT);
+		});
+	}
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") {
+			events?.close();
+			events = null;
+		} else openStream();
 	});
-	events.addEventListener("status", (e) => {
-		statusBox.textContent = STATUS_TEXT[e.data] ?? "";
-		statusBox.classList.toggle("shown", e.data in STATUS_TEXT);
-	});
+	if (document.visibilityState !== "hidden") openStream();
 
 	for (const button of watch.querySelectorAll("button")) {
 		const name = button.dataset.name;

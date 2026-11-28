@@ -281,6 +281,8 @@ class Handler(BaseHTTPRequestHandler):
 			self._file("page.html", "text/html; charset=utf-8", head)
 		elif path == "/gesture.js":
 			self._file("gesture.js", "text/javascript; charset=utf-8", head)
+		elif path == "/layout.js":
+			self._file("layout.js", "text/javascript; charset=utf-8", head)
 		elif path == "/frames" and not head:
 			self._stream()
 		else:

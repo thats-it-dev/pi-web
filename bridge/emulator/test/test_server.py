@@ -201,6 +201,11 @@ class ServerTest(unittest.TestCase):
 		self.assertEqual(r.status, 200)
 		self.assertIn("javascript", r.getheader("Content-Type"))
 		self.assertIn(b"createGestures", r.read())
+		c.request("GET", "/layout.js")
+		r = c.getresponse()
+		self.assertEqual(r.status, 200)
+		self.assertIn("javascript", r.getheader("Content-Type"))
+		self.assertIn(b"layoutFor", r.read())
 
 	def test_frames_stream_sends_changed_frames_only(self):
 		m = self.monitor([PPM_A, PPM_A, PPM_B])
