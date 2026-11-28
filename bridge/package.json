@@ -6,7 +6,7 @@
 	"keywords": ["pi-package"],
 	"pi": { "extensions": ["./index.ts"], "skills": ["./skills"] },
 	"scripts": {
-		"test": "node --test --test-concurrency=1 test/*.test.ts",
+		"test": "node --test --test-concurrency=1 test/*.test.ts && bash emulator/run-tests.sh",
 		"typecheck": "tsc -p tsconfig.json"
 	},
 	"devDependencies": { "typescript": "5.9.3", "@types/node": "26.6.5" }
