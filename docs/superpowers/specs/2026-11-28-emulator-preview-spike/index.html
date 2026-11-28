@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pebble emulator (spike)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; background: #111; color: #ddd; font: 15px system-ui, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; }
+  .watch { display: flex; align-items: center; gap: 12px; padding: 16px; }
+  .side { display: flex; flex-direction: column; gap: 14px; }
+  #screen { width: 400px; height: 456px; background: #000; border-radius: 10px; overflow: hidden; }
+  #frame { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  button { min-width: 64px; min-height: 56px; border-radius: 10px; border: 1px solid #444; background: #222; color: #ddd; font: inherit; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  button:active { background: #3a3a3a; }
+  #status { position: fixed; top: 8px; left: 0; right: 0; text-align: center; opacity: .7; }
+  @media (max-width: 560px) { #screen { width: 200px; height: 228px; } }
+</style>
+<div id="status">connecting…</div>
+<div class="watch">
+  <div class="side"><button data-key="65361">Back</button></div>
+  <div id="screen"><img id="frame" alt="watch screen"></div>
+  <div class="side">
+    <button data-key="65362">Up</button>
+    <button data-key="65363">Select</button>
+    <button data-key="65364">Down</button>
+  </div>
+</div>
+<script type="module">
+  const status = document.getElementById('status');
+  const img = document.getElementById('frame');
+  const es = new EventSource('btn/frames');
+  es.onmessage = (e) => { img.src = 'data:image/png;base64,' + e.data; status.textContent = ''; };
+  es.onerror = () => { status.textContent = 'disconnected, retrying…'; };
+  // The emulator drops presses shorter than ~100 ms or closer together than
+  // that, so every press is held at least HOLD ms and followed by GAP ms of
+  // release. Presses queue up; a finger held down keeps the button down.
+  // Presses go over the emulator's own button channel (the server holds
+  // each one at least 100 ms and spaces them), in order, one at a time.
+  const post = (action, name) => fetch(`btn/${action}?b=${name}`, { method: 'POST' }).catch(() => {});
+  const TAP = 200;
+  let chain = Promise.resolve();
+  for (const b of document.querySelectorAll('button[data-key]')) {
+    const name = b.textContent.toLowerCase();
+    let release = null;
+    // A touch shorter than TAP ms is one fixed short click, however long the
+    // finger stayed; only a longer touch holds the button down.
+    let timer = null;
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (timer || release) return;
+      timer = setTimeout(() => {
+        timer = null;
+        const released = new Promise((r) => { release = r; });
+        chain = chain.then(async () => { await post('push', name); await released; await post('release', name); });
+      }, TAP);
+    });
+    const up = () => {
+      if (timer) { clearTimeout(timer); timer = null; chain = chain.then(() => post('click', name)); }
+      else if (release) { release(); release = null; }
+    };
+    b.addEventListener('pointerup', up);
+    b.addEventListener('pointerleave', up);
+    b.addEventListener('pointercancel', up);
+  }
+</script>

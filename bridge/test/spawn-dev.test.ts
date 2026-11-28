@@ -1,12 +1,12 @@
 // The real spawnDev + waitHealthy from preview.ts, through `npm run dev -- ...` from PATH: the dev
 // server and anything it spawns share one process group, and kill() takes all of it down.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { freeLocalPort, isListening } from "../ports.ts";
-import { pgidFile, spawnDev, waitHealthy } from "../preview.ts";
+import { pebbleInterpreter, pgidFile, spawnDev, waitHealthy } from "../preview.ts";
 
 const app = mkdtempSync(join(tmpdir(), "preview-spawn-"));
 after(() => rmSync(app, { recursive: true, force: true }));
@@ -84,4 +84,20 @@ test("spawnDev runs npm run dev in its own group, records the pgid, and kill tak
 	} finally {
 		clearInterval(keep);
 	}
+});
+
+test("pebbleInterpreter reads the shebang of the first pebble on PATH; null without one or without a shebang", () => {
+	const bin = join(app, "bin");
+	const other = join(app, "bin2");
+	const empty = join(app, "bin3");
+	for (const d of [bin, other, empty]) mkdirSync(d, { recursive: true });
+	writeFileSync(join(bin, "pebble"), "#!/opt/pebble-tool/bin/python\nprint('hi')\n");
+	writeFileSync(join(other, "pebble"), "#!/somewhere/else/python\n");
+	chmodSync(join(bin, "pebble"), 0o755);
+	assert.equal(pebbleInterpreter(`${empty}:${bin}:${other}`), "/opt/pebble-tool/bin/python");
+	assert.equal(pebbleInterpreter(empty), null);
+	const plain = join(app, "bin4");
+	mkdirSync(plain);
+	writeFileSync(join(plain, "pebble"), "not a script\n");
+	assert.equal(pebbleInterpreter(plain), null);
 });

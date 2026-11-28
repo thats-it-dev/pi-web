@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pebble emulator</title>
+<style>
+	:root {
+		color-scheme: light dark;
+		--bg: #f2f2f4;
+		--fg: #1c1c1e;
+		--button: #fff;
+		--button-down: #d8d8dc;
+		--border: #b8b8bf;
+		--screen: #000;
+		--shade: rgba(0, 0, 0, .65);
+		--btn-w: 72px;
+		--btn-h: 64px;
+		--gap: 12px;
+		--pad: 16px;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #111;
+			--fg: #ddd;
+			--button: #222;
+			--button-down: #3d3d3d;
+			--border: #444;
+			--shade: rgba(0, 0, 0, .75);
+		}
+	}
+	html, body { height: 100%; margin: 0; }
+	body {
+		background: var(--bg);
+		color: var(--fg);
+		font: 16px system-ui, sans-serif;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+	.watch {
+		display: grid;
+		grid-template-columns: var(--btn-w) auto var(--btn-w);
+		grid-template-areas: "back screen up" "back screen select" "back screen down";
+		align-items: center;
+		gap: var(--gap);
+		padding: var(--pad);
+	}
+	/* Set by fit() when the screen and both button columns do not fit side by side at 1×. */
+	.watch.narrow {
+		grid-template-columns: repeat(4, 1fr);
+		grid-template-areas: "screen screen screen screen" "back up select down";
+		justify-items: center;
+		width: 100%;
+		box-sizing: border-box;
+	}
+	#screen {
+		grid-area: screen;
+		position: relative;
+		background: var(--screen);
+		overflow: hidden;
+		border-radius: 8px;
+	}
+	#screen.round { border-radius: 50%; }
+	#frame { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+	#status {
+		position: absolute;
+		inset: 0;
+		display: none;
+		align-items: center;
+		justify-content: center;
+		padding: 12px;
+		text-align: center;
+		color: #fff;
+		background: var(--shade);
+	}
+	#status.shown { display: flex; }
+	button {
+		width: 100%;
+		min-width: 56px;
+		min-height: var(--btn-h);
+		border-radius: 12px;
+		border: 1px solid var(--border);
+		background: var(--button);
+		color: var(--fg);
+		font: inherit;
+		touch-action: none;
+		user-select: none;
+		-webkit-user-select: none;
+		-webkit-touch-callout: none;
+	}
+	button:active, button.pressed { background: var(--button-down); }
+	button[data-name="back"] { grid-area: back; }
+	button[data-name="up"] { grid-area: up; }
+	button[data-name="select"] { grid-area: select; }
+	button[data-name="down"] { grid-area: down; }
+</style>
+</head>
+<body>
+<div class="watch" id="watch">
+	<div id="screen">
+		<img id="frame" alt="Pebble screen" hidden>
+		<div id="status" role="status"></div>
+	</div>
+	<button data-name="back">Back</button>
+	<button data-name="up">Up</button>
+	<button data-name="select">Select</button>
+	<button data-name="down">Down</button>
+</div>
+<script type="module">
+	import { createGestures } from "./gesture.js";
+	import { layoutFor } from "./layout.js";
+
+	const STATUS_TEXT = {
+		"not-running": "Emulator is not running",
+		busy: "This emulator is being shown in another session",
+	};
+	const img = document.getElementById("frame");
+	const screen = document.getElementById("screen");
+	const statusBox = document.getElementById("status");
+	const watch = document.getElementById("watch");
+
+	// Relative URLs: the page is served under a path prefix behind the hub's proxy.
+	// keepalive: the release sent from pagehide must outlive the page, or the button stays down.
+	const gestures = createGestures({
+		post: (action, name) => fetch(`${action}?b=${name}`, { method: "POST", keepalive: true }),
+	});
+
+	// Layout and drawing size from the frame's real size: beside the buttons when they fit at 1×, else above them.
+	function fit() {
+		const w = img.naturalWidth;
+		const h = img.naturalHeight;
+		if (!w) return;
+		const css = getComputedStyle(document.documentElement);
+		const px = (name) => parseFloat(css.getPropertyValue(name));
+		const { narrow, scale } = layoutFor({
+			frameW: w, frameH: h, viewW: innerWidth, viewH: innerHeight,
+			btn: px("--btn-w"), btnH: px("--btn-h"), gap: px("--gap"), pad: px("--pad"),
+		});
+		watch.classList.toggle("narrow", narrow);
+		screen.style.width = `${w * scale}px`;
+		screen.style.height = `${h * scale}px`;
+		screen.classList.toggle("round", w === 260 && h === 260);
+	}
+	img.addEventListener("load", fit);
+	addEventListener("resize", fit);
+
+	// Only a visible page streams: an open stream holds the QEMU monitor (other sessions see "busy") and keeps the
+	// helper dumping the screen, so a hidden or background page lets go and opens a new stream when shown again.
+	let events = null;
+	function openStream() {
+		if (events) return;
+		events = new EventSource("frames");
+		events.addEventListener("frame", (e) => {
+			img.src = `data:image/png;base64,${e.data}`;
+			img.hidden = false;
+		});
+		events.addEventListener("status", (e) => {
+			statusBox.textContent = STATUS_TEXT[e.data] ?? "";
+			statusBox.classList.toggle("shown", e.data in STATUS_TEXT);
+		});
+	}
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") {
+			events?.close();
+			events = null;
+		} else openStream();
+	});
+	if (document.visibilityState !== "hidden") openStream();
+
+	for (const button of watch.querySelectorAll("button")) {
+		const name = button.dataset.name;
+		button.addEventListener("pointerdown", (e) => {
+			e.preventDefault();
+			gestures.down(name);
+		});
+		for (const type of ["pointerup", "pointerleave", "pointercancel"]) {
+			button.addEventListener(type, () => gestures.up(name));
+		}
+		button.addEventListener("contextmenu", (e) => e.preventDefault());
+	}
+
+	const KEYS = { ArrowLeft: "back", ArrowUp: "up", ArrowRight: "select", ArrowDown: "down" };
+	addEventListener("keydown", (e) => {
+		const name = KEYS[e.key];
+		if (!name) return;
+		e.preventDefault();
+		if (e.repeat) return; // auto-repeat would restart the tap timer
+		watch.querySelector(`[data-name="${name}"]`).classList.add("pressed");
+		gestures.down(name);
+	});
+	addEventListener("keyup", (e) => {
+		const name = KEYS[e.key];
+		if (!name) return;
+		watch.querySelector(`[data-name="${name}"]`).classList.remove("pressed");
+		gestures.up(name);
+	});
+
+	// A button must not stay down when the page goes away or loses the keyboard (the keyup never arrives).
+	const releaseAll = () => {
+		for (const b of watch.querySelectorAll("button.pressed")) b.classList.remove("pressed");
+		gestures.cancelAll();
+	};
+	addEventListener("pagehide", releaseAll);
+	addEventListener("blur", releaseAll);
+</script>
+</body>
+</html>

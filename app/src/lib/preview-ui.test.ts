@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { POLL_MAX_MS, POLL_MS, nextPollDelay, nextSize, previewMode, readTab, shouldReload, stageFor } from "./preview-ui";
+import { POLL_MAX_MS, POLL_MS, hasViewports, nextPollDelay, nextSize, previewMode, readTab, shouldReload, stageFor } from "./preview-ui";
 
 describe("preview-ui", () => {
 	it("previewMode splits at 600 and 900", () =>
@@ -33,4 +33,9 @@ describe("nextPollDelay", () => {
 		for (let i = 0; i < 4; i++) seq.push((d = nextPollDelay(d, false)));
 		expect(seq).toEqual([30_000, 60_000, POLL_MAX_MS, POLL_MAX_MS]);
 	});
+});
+
+describe("hasViewports", () => {
+	it("is false only for the emulator, whose page sizes itself", () =>
+		expect((["dev", "static", "pages", "emulator"] as const).map(hasViewports)).toEqual([true, true, true, false]));
 });

@@ -126,7 +126,7 @@ function renderShowImage(call: ToolCall, image: ImageContent, loader: ImageLoade
 	</figure>`;
 }
 
-type PreviewCard = { url: string; label: string; kind: "dev" | "static" | "pages" };
+type PreviewCard = { url: string; label: string; kind: "dev" | "static" | "pages" | "emulator" };
 
 // A finished preview call: a card with an Open button (the app focuses the Preview tab; a phone follows the link) and
 // the preview's label. The host is not shown: the card is what Michael taps, and the URL made it wider than a phone.
@@ -134,6 +134,15 @@ export function renderPreviewCard(d: PreviewCard, onOpen?: (d: PreviewCard, el: 
 	return html`<div class="preview-card"><a class="btn" href=${d.url} target="_blank" rel="noopener" @click=${(e: Event) => {
 		if (onOpen?.(d, e.currentTarget as Element)) e.preventDefault();
 	}}>Open preview</a><span class="txt">${d.label}</span></div>`;
+}
+
+function renderReplyPreviewCard(card: PreviewCard) {
+	return renderPreviewCard(card, (c, el) => {
+		// The app cancels the event when it has the preview to show; otherwise (stopped, or a phone) the link opens it.
+		const ev = new CustomEvent("pi-open-preview", { detail: c, bubbles: true, composed: true, cancelable: true });
+		el.dispatchEvent(ev);
+		return previewMode(window.innerWidth) !== "card" && ev.defaultPrevented;
+	});
 }
 
 function renderTool(call: ToolCall, result: AgentMessage | undefined, run: ToolRun | undefined, streaming: boolean, loader: ImageLoader | null) {
@@ -147,21 +156,16 @@ function renderTool(call: ToolCall, result: AgentMessage | undefined, run: ToolR
 	}
 	if (call.name === "preview" && done && !isError) {
 		const d = (result?.details ?? run?.result?.details) as { url?: string; label?: string; kind?: "dev" | "static"; stopped?: boolean } | undefined;
-		if (d && !d.stopped && typeof d.url === "string" && d.kind) {
-			const card = { url: d.url, label: d.label ?? "", kind: d.kind };
-			return renderPreviewCard(card, (c, el) => {
-				// The app cancels the event when it has the preview to show; otherwise (stopped, or a phone) the link opens it.
-				const ev = new CustomEvent("pi-open-preview", { detail: c, bubbles: true, composed: true, cancelable: true });
-				el.dispatchEvent(ev);
-				return previewMode(window.innerWidth) !== "card" && ev.defaultPrevented;
-			});
-		}
+		if (d && !d.stopped && typeof d.url === "string" && d.kind) return renderReplyPreviewCard({ url: d.url, label: d.label ?? "", kind: d.kind });
 	}
 	const args = streaming ? toolArgs(call) : memo(call, "args", () => toolArgs(call));
 	const status = !done ? "running" : isError ? "error" : "ok";
 	const source = result ?? run;
 	const output = source ? memo(source, "out", () => truncateOutput(blocksText(result?.content ?? run?.result?.content ?? run?.partialResult?.content))) : "";
 	const images = imagesOf(content);
+	// A bash run that opened the emulator preview (the bridge's install hook) carries it: on a phone the card is its only way in.
+	const opened = call.name === "bash" && done ? ((result?.details ?? run?.result?.details) as { preview?: { url?: unknown; label?: unknown } } | undefined)?.preview : undefined;
+	const card = opened && typeof opened.url === "string" ? renderReplyPreviewCard({ url: opened.url, label: typeof opened.label === "string" ? opened.label : "", kind: "emulator" }) : nothing;
 	return html`<details class="tool ${status}">
 		<summary>
 			<span class="st" aria-label=${status}>${status === "ok" ? "✓" : status === "error" ? "✗" : html`<span class="spin"></span>`}</span>
@@ -171,7 +175,7 @@ function renderTool(call: ToolCall, result: AgentMessage | undefined, run: ToolR
 		${args.json ? html`<pre class="args">${args.json}</pre>` : nothing}
 		${output ? html`<pre class="out">${output}</pre>` : nothing}
 		${images.length ? html`<div class="imgs thumbs">${thumbs(images, loader, `image from ${call.name}`)}</div>` : nothing}
-	</details>`;
+	</details>${card}`;
 }
 
 function renderBash(m: AgentMessage) {

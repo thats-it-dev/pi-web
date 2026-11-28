@@ -15,6 +15,9 @@ const result = (id: string, details: Record<string, unknown> | undefined, extra:
 	timestamp: 2000,
 	...extra,
 });
+const bash = (id: string, details: Record<string, unknown> | undefined, extra: object = {}): AgentMessage =>
+	result(id, details, { toolName: "bash", ...extra });
+const emu = { url: "https://h:10601/", label: "emery emulator", kind: "emulator", port: 10601, platform: "emery" };
 const good = (n: number, extra: object = {}) =>
 	result(`p${n}`, { url: `http://localhost:${n}/`, label: `app ${n}`, kind: "dev", port: n, root: "/x" }, extra);
 
@@ -60,4 +63,40 @@ test("same url, new id → a different state id (a restart on the same url)", ()
 
 test("nothing → null", () => {
 	assert.equal(derivePreview(createConversation([user()])), null);
+});
+
+test("a bash result carrying details.preview opens an emulator preview", () => {
+	const conv = createConversation([user(), bash("b1", { exitCode: 0, preview: emu }, { timestamp: 5 })]);
+	assert.deepEqual(derivePreview(conv), { id: "b1", url: "https://h:10601/", label: "emery emulator", kind: "emulator", at: 5 });
+});
+
+test("a bash result without details.preview changes nothing", () => {
+	const conv = createConversation([user(), good(1, { timestamp: 10 }), bash("b1", { exitCode: 0 }, { timestamp: 20 })]);
+	assert.equal(derivePreview(conv)?.id, "p1");
+	assert.equal(derivePreview(createConversation([user(), bash("b2", undefined)])), null);
+});
+
+test("a later preview stop closes an emulator preview; a later web preview replaces it", () => {
+	const open = bash("b1", { preview: emu }, { timestamp: 5 });
+	assert.equal(derivePreview(createConversation([user(), open, result("s", { stopped: true })])), null);
+	assert.deepEqual(derivePreview(createConversation([user(), open, good(2, { timestamp: 9 })])), {
+		id: "p2", url: "http://localhost:2/", label: "app 2", kind: "dev", at: 9,
+	});
+});
+
+test("an errored bash result with details.preview still opens it", () => {
+	const conv = createConversation([user(), bash("b1", { preview: emu }, { isError: true, timestamp: 5 })]);
+	assert.equal(derivePreview(conv)?.kind, "emulator");
+	assert.equal(derivePreview(conv)?.id, "b1");
+});
+
+test("a preview tool result with kind emulator keeps that kind", () => {
+	const conv = createConversation([user(), result("p1", emu, { timestamp: 7 })]);
+	assert.deepEqual(derivePreview(conv), { id: "p1", url: "https://h:10601/", label: "emery emulator", kind: "emulator", at: 7 });
+});
+
+test("a live (unfinished-in-messages) bash tool with result.details.preview is read from conv.tools", () => {
+	const c = createConversation([user()]);
+	c.tools.live = { name: "bash", running: false, isError: true, result: { content: [], details: { preview: emu } } } as any;
+	assert.deepEqual(derivePreview(c), { id: "live", url: "https://h:10601/", label: "emery emulator", kind: "emulator", at: 0 });
 });
