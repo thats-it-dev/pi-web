@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exhaustedRun, planRewrite, kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, blockedRounds, REVIEW_ROUNDS, previewOpened, previewNote, PREVIEW_NOTE_MARK, busyWorker, checkShell, defaultRunDir, defaultRunText, designDoc, lastBlockedReview, lastRequest, reviewBlocked, reviewBlockedMark, reviewGap, REVIEW_PENDING_MARK, reviewVerdict, indirectReviewer, lastReview, noteWithdrawn, promptDigest, REVIEW_BUDGET, reviewApp, reviewFree, reviewHeader, reviewMark, screenCompareContent, userPictures, verifiedSinceEdit, withdrawnFollowUps, withdrawnNote, workerBusy, WORKTREE, workspacePath, reposNeedingPr, repoPrNudge, appCodePath } from "../rules.ts";
+import { exhaustedRun, planRewrite, kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, previewOpened, previewNote, PREVIEW_NOTE_MARK, busyWorker, checkShell, defaultRunDir, defaultRunText, designDoc, lastBlockedReview, lastRequest, reviewBlocked, reviewBlockedMark, reviewGap, REVIEW_PENDING_MARK, reviewVerdict, indirectReviewer, lastReview, noteWithdrawn, promptDigest, REVIEW_BUDGET, reviewApp, reviewFree, reviewHeader, reviewMark, screenCompareContent, userPictures, verifiedSinceEdit, withdrawnFollowUps, withdrawnNote, workerBusy, WORKTREE, workspacePath, reposNeedingPr, repoPrNudge, appCodePath } from "../rules.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appDir, appsNeedingPr, asyncRunId, defaultRunState, pairSettings, partialAnswers, checkToolCall, PR_NUDGE_TYPE, prNudge, reviewPendingMark, shouldNudgePr, discards, fullE2e, MAX_NUDGES, MAX_TODO_NUDGES, MERGE_NUDGE_TYPE, shouldNudgeMerge, suggestsMerge, NUDGE_TYPE, openTodos, REASONS, shouldNudge, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, type Env, type RunState } from "../rules.ts";
@@ -1426,6 +1426,29 @@ test("inheritedChanges: the first call into a dirty app records the files; Micha
 	assert.deepEqual(inheritedChanges([user("fix it"), res(note), user("the ladder.ts change stays")], dir), []);
 	assert.deepEqual(inheritedChanges([user("fix it"), res(note), user("no, I nuked that. stash it")], dir), ["src/lesson/ladder.ts", "test/ladder.test.ts"]);
 	assert.deepEqual(inheritedChanges([user("fix it"), user("keep them"), res(note)], dir), ["src/lesson/ladder.ts", "test/ladder.test.ts"], "a keep before the note is not an answer to it");
+});
+
+test("inheritedChanges: an answer picked in a question dialog is Michael's word; the question's own text is not", () => {
+	const dir = "/home/m/workspace/apps/keeb";
+	const res = (text: string) => ({ type: "message", message: { role: "toolResult", content: [{ type: "text", text }] } });
+	const asked = (answer: string) => ({ type: "message", message: { role: "toolResult", toolName: "ask_user_question", content: [{ type: "text", text: `User has answered your questions: "keep, drop or stash before I build?"="${answer}".` }], details: { answers: [{ questionIndex: 0, question: "keep, drop or stash before I build?", kind: "option", answer }], cancelled: false } } });
+	const note = inheritedNote(dir, ["src/app-main.ts"]);
+	assert.deepEqual(inheritedChanges([res(note), asked("Keep it")], dir), [], "keeb 2026-12-01: the commit was blocked 3h46 after this answer");
+	assert.deepEqual(inheritedChanges([res(note), asked("Drop it")], dir), ["src/app-main.ts"], "the question says keep; the answer does not");
+	assert.deepEqual(inheritedChanges([asked("Keep it"), res(note)], dir), ["src/app-main.ts"], "an answer before the note is not about it");
+	const multi = { type: "message", message: { role: "toolResult", toolName: "ask_user_question", content: [], details: { answers: [{ kind: "multi", selected: ["Keep it"] }] } } };
+	assert.deepEqual(inheritedChanges([res(note), multi], dir), []);
+});
+
+test("workedIn: an earlier call into the app makes a dirty tree the session's own", () => {
+	const home = "/home/m";
+	const dir = "/home/m/workspace/apps/keeb";
+	const call = (id: string, args: Record<string, unknown>) => ({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id, name: "bash", arguments: args }] } });
+	assert.equal(workedIn([], dir, home), false);
+	assert.equal(workedIn([call("a", { command: "cd ~/workspace/apps/keeb && git status" })], dir, home, "b"), true);
+	assert.equal(workedIn([call("a", { path: "/home/m/workspace/apps/keeb/src/app-main.ts" })], dir, home, "b"), true);
+	assert.equal(workedIn([call("a", { command: "cd ~/workspace/apps/keeb && git status" })], dir, home, "a"), false, "the call being checked is not an earlier one");
+	assert.equal(workedIn([call("a", { command: "ls ~/workspace/apps/fret" })], dir, home, "b"), false);
 });
 
 test("a commit in an app with inherited changes is blocked until Michael keeps or sets them aside", () => {

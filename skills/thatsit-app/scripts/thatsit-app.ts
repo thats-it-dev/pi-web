@@ -16,7 +16,7 @@ export type Args =
 	| { cmd: "sync-template"; name: string }
 	| { cmd: "pr"; name: string; title: string; body: string; gatewayPr?: number; force?: boolean }
 	| { cmd: "pr-wait"; name: string }
-	| { cmd: "screenshot"; name: string; path?: string; scheme?: Scheme; click?: string; upload?: string; into?: string }
+	| { cmd: "screenshot"; name: string; path?: string; scheme?: Scheme; click?: string; upload?: string; into?: string; show?: string }
 	| { cmd: "gateway-pr-wait"; name: string }
 	| { cmd: "gateway-checkout" }
 	| { cmd: "gateway-register"; name: string }
@@ -34,7 +34,7 @@ export function parseArgs(argv: string[]): Args | null {
 	if (cmd === "screenshot") {
 		const o: Record<string, string> = {};
 		for (let i = 0; i < rest.length; i += 2) {
-			if (!["--path", "--scheme", "--click", "--upload", "--into"].includes(rest[i]) || rest[i + 1] === undefined || rest[i].slice(2) in o) return null;
+			if (!["--path", "--scheme", "--click", "--upload", "--into", "--show"].includes(rest[i]) || rest[i + 1] === undefined || rest[i].slice(2) in o) return null;
 			o[rest[i].slice(2)] = rest[i + 1];
 		}
 		if (o.scheme !== undefined && o.scheme !== "dark" && o.scheme !== "light") return null;
@@ -47,6 +47,7 @@ export function parseArgs(argv: string[]): Args | null {
 			...(o.click !== undefined ? { click: o.click } : {}),
 			...(o.upload !== undefined ? { upload: o.upload } : {}),
 			...(o.into !== undefined ? { into: o.into } : {}),
+			...(o.show !== undefined ? { show: o.show } : {}),
 		};
 	}
 	if (cmd === "pr" || cmd === "gateway-pr") {
@@ -92,7 +93,7 @@ const result = (v: unknown) => console.log(`RESULT ${JSON.stringify(v)}`);
 async function main(): Promise<number> {
 	const a = parseArgs(process.argv.slice(2));
 	if (!a) {
-		console.error('usage: thatsit-app check <name> | ship <dir> | sync-template <dir> | pr <dir> --title "..." --body "..." [--gateway-pr <N>] | pr-wait <dir> | screenshot <dir> [--path /route] [--scheme light] [--click "<selector>"] [--upload <file> [--into "<selector>"]] | new <name> --title "..." --description "..." [--color "#RRGGBB"] [--resume] | gateway-checkout | gateway-register <app> | gateway-pr <dir> --title "..." --body "..." | gateway-pr-wait <dir>');
+		console.error('usage: thatsit-app check <name> | ship <dir> | sync-template <dir> | pr <dir> --title "..." --body "..." [--gateway-pr <N>] | pr-wait <dir> | screenshot <dir> [--path /route] [--scheme light] [--click "<selector>"] [--upload <file> [--into "<selector>"]] [--show "<selector>"] | new <name> --title "..." --description "..." [--color "#RRGGBB"] [--resume] | gateway-checkout | gateway-register <app> | gateway-pr <dir> --title "..." --body "..." | gateway-pr-wait <dir>');
 		return 2;
 	}
 	try {
@@ -127,7 +128,7 @@ async function main(): Promise<number> {
 			return 0;
 		}
 		if (a.cmd === "screenshot") {
-			const r = await screenshotApp(a.name, { path: a.path, scheme: a.scheme, click: a.click, upload: a.upload, into: a.into });
+			const r = await screenshotApp(a.name, { path: a.path, scheme: a.scheme, click: a.click, upload: a.upload, into: a.into, show: a.show });
 			for (const issue of r.issues) console.error(issue);
 			result({ ok: true, ...r });
 			return 0;

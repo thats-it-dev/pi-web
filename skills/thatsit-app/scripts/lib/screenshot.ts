@@ -10,8 +10,10 @@ export type Scheme = "dark" | "light";
 /** `click`: a CSS selector (open shadow roots are pierced) clicked once the app rendered, so a dialog, menu or tab the
  *  change lives in is what the picture shows. `upload`: a file set on the app's file input (`into`, default
  *  `input[type=file]`) after the click, so the picture shows the app with Michael's data loaded; any dialog left open
- *  is closed first, since the file input usually lives in one and the result is what matters. */
-export type ScreenshotOpts = { path?: string; scheme?: Scheme; click?: string; upload?: string; into?: string };
+ *  is closed first, since the file input usually lives in one and the result is what matters. `show`: a CSS selector
+ *  scrolled to the top of whatever scrolls it, last of all, so a section below the fold of a dialog or a long page is
+ *  what the picture shows (keeb 2026-12-01: five pictures of a settings dialog, the new section under the fold in each). */
+export type ScreenshotOpts = { path?: string; scheme?: Scheme; click?: string; upload?: string; into?: string; show?: string };
 export const DEFAULT_FILE_INPUT = "input[type=file]";
 export type Screenshot = { file: string; width: number; height: number; issues: string[] };
 
@@ -25,12 +27,13 @@ export const CLICK_TIMEOUT_MS = 10_000;
 export const SETTLE_MS = 300;
 
 /** Where the picture goes: test-results is ignored by git, so it never lands in a commit or a review diff. */
-export function screenFile(dir: string, scheme: Scheme, path = "/", click?: string, upload?: string): string {
+export function screenFile(dir: string, scheme: Scheme, path = "/", click?: string, upload?: string, show?: string): string {
 	const slug = (s: string) => s.replace(/^\/+|\/+$/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 	const route = slug(path);
 	const opened = click ? slug(click).slice(0, 40) : "";
 	const loaded = upload ? slug(basename(upload)).slice(0, 40) : "";
-	return join(dir, "test-results", "screens", `phone-${scheme}${route ? `-${route}` : ""}${opened ? `-click-${opened}` : ""}${loaded ? `-with-${loaded}` : ""}.png`);
+	const shown = show ? slug(show).slice(0, 40) : "";
+	return join(dir, "test-results", "screens", `phone-${scheme}${route ? `-${route}` : ""}${opened ? `-click-${opened}` : ""}${loaded ? `-with-${loaded}` : ""}${shown ? `-show-${shown}` : ""}.png`);
 }
 
 /** Normalises the --path value: a route starting with "/", or the root. */
@@ -57,6 +60,7 @@ type Page = {
 	goto(url: string, o?: Record<string, unknown>): Promise<unknown>;
 	click(selector: string, o?: Record<string, unknown>): Promise<unknown>;
 	setInputFiles(selector: string, files: string, o?: Record<string, unknown>): Promise<unknown>;
+	locator(selector: string): { first(): { evaluate(fn: (el: any) => void, arg?: unknown, o?: Record<string, unknown>): Promise<unknown> } };
 	waitForTimeout(ms: number): Promise<void>;
 	waitForFunction(fn: string, arg?: unknown, o?: Record<string, unknown>): Promise<unknown>;
 	waitForLoadState(state: string, o?: Record<string, unknown>): Promise<void>;
@@ -92,7 +96,7 @@ export async function screenshotApp(dir: string, opts: ScreenshotOpts = {}, deps
 	const d = deps ?? (await appDeps(dir));
 	const scheme: Scheme = opts.scheme ?? "dark";
 	const route = routeOf(opts.path);
-	const file = screenFile(dir, scheme, route, opts.click, opts.upload);
+	const file = screenFile(dir, scheme, route, opts.click, opts.upload, opts.show);
 	mkdirSync(join(dir, "test-results", "screens"), { recursive: true });
 	const issues: string[] = [];
 	// The dev server serves the working tree as it is, uncommitted edits included, with no build step.
@@ -132,6 +136,14 @@ export async function screenshotApp(dir: string, opts: ScreenshotOpts = {}, deps
 				if ((await page.evaluate<number>(CLOSE_DIALOGS)) > 0) await page.waitForTimeout(SETTLE_MS);
 			} catch (err) {
 				issues.push(`--upload ${opts.upload} into ${into}: ${(err as Error).message.split("\n")[0]}; the picture shows the app without the file`);
+			}
+		}
+		if (opts.show) {
+			try {
+				await page.locator(opts.show).first().evaluate((el) => el.scrollIntoView({ block: "start" }), undefined, { timeout: CLICK_TIMEOUT_MS });
+				await page.waitForTimeout(SETTLE_MS);
+			} catch (err) {
+				issues.push(`--show ${opts.show}: ${(err as Error).message.split("\n")[0]}; the picture shows the screen unscrolled`);
 			}
 		}
 		await page.evaluate("document.fonts.ready");

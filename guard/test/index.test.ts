@@ -417,9 +417,9 @@ test("a screenshot command's result gets the picture and the mark, and the gate 
 	const r = h.tool_call({ toolName: "bash", toolCallId: "pr", input: { command: `node ~/.pi/agent/skills/thatsit-app/scripts/thatsit-app.ts pr ${dir} --title t --body b` } }, ctx);
 	assert.deepEqual(r, { block: true, reason: REASONS.screen }, "no picture yet");
 	const out = h.tool_result(result, ctx);
-	// src/a.ts was already changed when the session first touched the app: the inherited-changes note rides along.
-	assert.equal(out.content.length, 8, "result, screen, spec, picture label, picture, comparison, mark, inherited note");
-	assert.match(out.content[7].text, /^\[pi-guard\] inherited changes .*\/keeb: src\/a\.ts\n/);
+	// src/a.ts is changed, but the branch already holds this session's verify run in the app: its own work, so no
+	// inherited-changes note rides along (the guard's "first call" is per process, and a restart must not relabel it).
+	assert.equal(out.content.length, 7, "result, screen, spec, picture label, picture, comparison, mark");
 	assert.deepEqual(out.content[1], { type: "image", data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64"), mimeType: "image/png" });
 	assert.match(out.content[2].text, /^docs\/spec\.md, what the screen must match:\n\n# Spec\n- Nut is drawn on the right edge\./);
 	assert.equal(out.content[3].text, 'Michael sent this picture with: "Make it look like this"');

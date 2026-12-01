@@ -363,7 +363,7 @@ export function screenCompareContent(spec: string | undefined, pictures: UserPic
 	const against = [spec ? "docs/spec.md" : "", pictures.length ? "Michael's pictures above (what he asked for, or what he saw broken)" : "", "Michael's request"].filter(Boolean).join(", ");
 	out.push({
 		type: "text",
-		text: `Compare the screen with ${against} and write down what differs before going on: elements missing or extra, order and side (left-handed layouts, nut, labels), colours by role, numbers and labels in each element. A difference goes back to the worker with the picture's path; the review waits. Only when nothing differs, go on. If the change, or Michael's picture, is in a state this screen does not show (an open dialog or menu, another route), picture that state first: the screenshot command with --click '<css selector of the control that opens it>' or --path /route. "Not visible in this screenshot" is not a pass. The kit counts too: a dialog that is not the kit sheet (its heading bar with the close button), a checkbox where a switch belongs, a row whose label is not on the left edge or whose control is not on the right, an icon or icon button drawn by hand, go back to the worker like any other difference.`,
+		text: `Compare the screen with ${against} and write down what differs before going on: elements missing or extra, order and side (left-handed layouts, nut, labels), colours by role, numbers and labels in each element. A difference goes back to the worker with the picture's path; the review waits. Only when nothing differs, go on. If the change, or Michael's picture, is in a state this screen does not show (an open dialog or menu, another route), picture that state first: the screenshot command with --click '<css selector of the control that opens it>' or --path /route; if it sits below the fold of a dialog or a long page, add --show '<css selector of the section>' to scroll it into the picture. "Not visible in this screenshot" and "below the fold" are not a pass. The kit counts too: a dialog that is not the kit sheet (its heading bar with the close button), a checkbox where a switch belongs, a row whose label is not on the left edge or whose control is not on the right, an icon or icon button drawn by hand, go back to the worker like any other difference.`,
 	});
 	return out;
 }
@@ -530,7 +530,7 @@ export function designDoc(path: string): boolean {
 
 // --- review before PR ---
 
-type Entry = { type?: string; message?: { role?: string; content?: unknown; toolCallId?: string; isError?: boolean } };
+type Entry = { type?: string; message?: { role?: string; content?: unknown; toolCallId?: string; toolName?: string; details?: unknown; isError?: boolean } };
 type ToolCallPart = { type?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
 
 /** Appended to a scoped review's result by the guard; records which app state the review covered. */
@@ -753,7 +753,33 @@ const INHERITED = /^\[pi-guard\] inherited changes (\S+): (.+)$/gm;
 /** Michael's word that the inherited changes are his to keep: keep, commit, include, yes, stay(s), mine, or a file's name. */
 const KEEPS = /\b(?:keep|commit|include|yes|stays?|mine)\b/i;
 
-/** The inherited files of `dir` the branch's latest note lists, unless a message of Michael's after it keeps them. */
+/** What Michael picked or typed in an `ask_user_question` dialog: his word as much as a typed message, and the only
+ *  part of that result that is (the result text repeats the question, which names every option). */
+const dialogAnswers = (m: Entry["message"]): string =>
+	m?.toolName === "ask_user_question"
+		? ((m.details as { answers?: { answer?: string; selected?: string[] }[] } | undefined)?.answers ?? []).map((a) => [a.answer ?? "", ...(a.selected ?? [])].join("\n")).join("\n")
+		: "";
+
+/** True when the branch already holds a call into `dir` other than `exceptId`: the session has worked there before, so
+ *  a dirty tree found on a later "first" call (the guard's memory is per process, and a hub restart or a reopened
+ *  session clears it) is this session's own work, not an earlier one's. Keeb 2026-12-01: session 01a23087 edited
+ *  src/app-main.ts at 07:41Z, was reopened after a night idle, and its own hunk came back at 16:06Z as "inherited". */
+export function workedIn(branch: Iterable<unknown>, dir: string, home: string, exceptId?: string): boolean {
+	const short = dir.startsWith(home + "/") ? "~" + dir.slice(home.length) : dir;
+	for (const raw of branch) {
+		const m = (raw as Entry).message;
+		if ((raw as Entry).type !== "message" || m?.role !== "assistant" || !Array.isArray(m.content)) continue;
+		for (const part of m.content as ToolCallPart[]) {
+			if (part.type !== "toolCall" || part.id === exceptId) continue;
+			const args = JSON.stringify(part.arguments ?? {});
+			if (args.includes(dir) || args.includes(short)) return true;
+		}
+	}
+	return false;
+}
+
+/** The inherited files of `dir` the branch's latest note lists, unless a message of Michael's after it, or his answer
+ *  in a question dialog, keeps them. */
 export function inheritedChanges(branch: Iterable<unknown>, dir: string): string[] {
 	let files: string[] = [];
 	for (const raw of branch) {
@@ -766,6 +792,7 @@ export function inheritedChanges(branch: Iterable<unknown>, dir: string): string
 			continue;
 		}
 		if (m.role !== "toolResult" || m.isError) continue;
+		if (files.length && KEEPS.test(dialogAnswers(m))) files = [];
 		for (const hit of resultText(m).matchAll(INHERITED)) if (hit[1] === dir) files = hit[2].split(", ").filter(Boolean);
 	}
 	return files;

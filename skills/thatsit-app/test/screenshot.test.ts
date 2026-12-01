@@ -34,6 +34,14 @@ function fakes(pageHeight: number, rendered = true) {
 			if (selector === "#nofile") throw new Error("Timeout 10000ms exceeded.\nwaiting for locator('#nofile')");
 			calls.push(`upload ${file} into ${selector}`);
 		},
+		locator: (selector: string) => ({
+			first: () => ({
+				evaluate: async () => {
+					if (selector === "#nowhere") throw new Error("Timeout 10000ms exceeded.\nwaiting for locator('#nowhere')");
+					calls.push(`show ${selector}`);
+				},
+			}),
+		}),
 		waitForTimeout: async () => undefined,
 		waitForFunction: async () => {
 			if (!rendered) throw new Error("timeout");
@@ -92,6 +100,17 @@ test("screenshotApp clicks the selector once the app rendered, and reports a cli
 	assert.deepEqual(calls, ["listen", "goto http://127.0.0.1:5173/", 'click button[aria-label="Settings"]', "shot 900", "close browser", "close server"]);
 	const miss = await screenshotApp(dir, { click: "#missing" }, fakes(900).deps);
 	assert.match(miss.issues[0], /^--click #missing: Timeout 10000ms exceeded\.; the picture shows the screen without the click$/);
+});
+
+test("screenshotApp scrolls the --show section into the picture after the click, and reports one it cannot find", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "shot-"));
+	const { deps, calls } = fakes(900);
+	const r = await screenshotApp(dir, { click: 'button[aria-label="Settings"]', show: ".pairings" }, deps);
+	assert.equal(r.file, join(dir, "test-results", "screens", "phone-dark-click-button-aria-label-Settings-show-pairings.png"));
+	assert.deepEqual(r.issues, []);
+	assert.deepEqual(calls, ["listen", "goto http://127.0.0.1:5173/", 'click button[aria-label="Settings"]', "show .pairings", "shot 900", "close browser", "close server"]);
+	const miss = await screenshotApp(dir, { show: "#nowhere" }, fakes(900).deps);
+	assert.match(miss.issues[0], /^--show #nowhere: Timeout 10000ms exceeded\.; the picture shows the screen unscrolled$/);
 });
 
 test("screenshotApp uploads the file after the click, closes the dialog it came through, and reports a missing input", async () => {
