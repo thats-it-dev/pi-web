@@ -17,6 +17,7 @@ function arg(name: string, fallback?: string): string | undefined {
 const MODEL_ALIASES: Record<string, string> = {
 	"flash-auto": "qwen3.8-flash-next",
 	"inkling-auto": "inkling-2-mini",
+	"caveling-auto": "caveling-2-mini",
 };
 
 const baseUrl = arg("base-url", "http://localhost:9000/v1")!;
@@ -24,7 +25,7 @@ const mode = (arg("mode", "both") as "baseline" | "skill" | "both");
 const caseFilter = arg("case");
 const thinking = arg("thinking", "low")!;
 const outFile = arg("out");
-const modelArg = arg("model", "flash-auto,inkling-auto")!;
+const modelArg = arg("model", "flash-auto,inkling-auto,caveling-auto")!;
 
 function resolveModels(spec: string): string[] {
 	return spec
@@ -52,7 +53,7 @@ async function generate(modelId: string, system: string, prompt: string): Promis
 		temperature: 0.2,
 		max_tokens: 4096,
 	};
-	if (modelId.startsWith("inkling")) {
+	if (modelId.startsWith("inkling") || modelId.startsWith("caveling")) {
 		body.chat_template_kwargs = { reasoning_effort: thinking === "off" ? "none" : thinking };
 	} else {
 		body.chat_template_kwargs = thinking === "off"
