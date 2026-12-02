@@ -66,9 +66,21 @@ export function summarize(file: string, text: string, mtimeMs: number): FileSumm
 export class SessionIndex {
 	readonly dir: string;
 	private cache = new Map<string, { mtimeMs: number; size: number; summary: FileSummary | null }>();
+	private byId = new Map<string, string>();
 
 	constructor(dir: string) {
 		this.dir = dir;
+	}
+
+	private async readFileSummary(file: string): Promise<FileSummary | null> {
+		const st = await stat(file);
+		let hit = this.cache.get(file);
+		if (!hit || hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
+			hit = { mtimeMs: st.mtimeMs, size: st.size, summary: summarize(file, await readFile(file, "utf8"), st.mtimeMs) };
+			this.cache.set(file, hit);
+		}
+		if (hit.summary) this.byId.set(hit.summary.id, file);
+		return hit.summary;
 	}
 
 	async list(): Promise<FileSummary[]> {
@@ -87,20 +99,27 @@ export class SessionIndex {
 				if (!name.endsWith(".jsonl")) continue;
 				const file = join(subdir, name);
 				try {
-					const st = await stat(file);
-					let hit = this.cache.get(file);
-					if (!hit || hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
-						hit = { mtimeMs: st.mtimeMs, size: st.size, summary: summarize(file, await readFile(file, "utf8"), st.mtimeMs) };
-						this.cache.set(file, hit);
-					}
-					if (hit.summary) out.push(hit.summary);
-				} catch {} // file vanished between readdir and stat
+					const summary = await this.readFileSummary(file);
+					if (summary) out.push(summary);
+				} catch {
+					this.cache.delete(file);
+				} // file vanished between readdir and stat
 			}
 		}
 		return out.sort((a, b) => b.updatedAt - a.updatedAt);
 	}
 
 	async find(id: string): Promise<FileSummary | null> {
+		const known = this.byId.get(id);
+		if (known) {
+			try {
+				const summary = await this.readFileSummary(known);
+				if (summary && summary.id === id) return summary;
+			} catch {
+				this.cache.delete(known);
+			}
+			this.byId.delete(id);
+		}
 		return (await this.list()).find((s) => s.id === id) ?? null;
 	}
 }

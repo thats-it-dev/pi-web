@@ -1,8 +1,11 @@
 // Background job manager for bg_bash: detached bash processes logging to a file.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
+
+export const MAX_LOG_READ_BYTES = 256 * 1024;
+export const DEFAULT_KILL_GRACE_MS = 2000;
 
 export type JobState = "running" | "exited" | "cancelled";
 
@@ -24,17 +27,20 @@ export const STATUS_KEY = "bg-jobs";
 export class Jobs {
 	private jobs = new Map<string, Job>();
 	private pids = new Map<string, number>();
+	private killTimers = new Map<string, NodeJS.Timeout>();
 	private cancelled = new Set<string>();
 	private seq = 0;
 	private logDir: string;
 	private onExit: (job: Job) => void;
 	private now: () => number;
+	private killGraceMs: number;
 
-	constructor(opts: { logDir: string; onExit: (job: Job) => void; now?: () => number }) {
+	constructor(opts: { logDir: string; onExit: (job: Job) => void; now?: () => number; killGraceMs?: number }) {
 		// Ids restart at bg-1 per manager; a fresh subdirectory keeps a new bg-1 off an old bg-1.log.
 		this.logDir = join(opts.logDir, randomBytes(4).toString("hex"));
 		this.onExit = opts.onExit;
 		this.now = opts.now ?? Date.now;
+		this.killGraceMs = opts.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
 	}
 
 	start(command: string, cwd: string): Job {
@@ -57,6 +63,11 @@ export class Jobs {
 			if (finished) return;
 			finished = true;
 			this.pids.delete(id);
+			const t = this.killTimers.get(id);
+			if (t) {
+				clearTimeout(t);
+				this.killTimers.delete(id);
+			}
 			job.state = this.cancelled.has(id) ? "cancelled" : "exited";
 			job.exitCode = code;
 			job.signal = signal;
@@ -80,10 +91,14 @@ export class Jobs {
 		return this.list().filter((j) => j.state === "running").length;
 	}
 
-	tail(id: string, lines: number): string {
+	readTail(id: string, maxBytes = MAX_LOG_READ_BYTES): string {
 		const job = this.jobs.get(id);
 		if (!job) return "";
-		return tailOf(readLog(job.logPath), lines);
+		return readLogTail(job.logPath, maxBytes);
+	}
+
+	tail(id: string, lines: number): string {
+		return tailOf(this.readTail(id), lines);
 	}
 
 	cancel(id: string): boolean {
@@ -91,7 +106,15 @@ export class Jobs {
 		const pid = this.pids.get(id);
 		if (!job || job.state !== "running" || pid === undefined) return false;
 		this.cancelled.add(id);
-		this.kill(pid);
+		this.kill(pid, "SIGTERM");
+		if (!this.killTimers.has(id)) {
+			const timer = setTimeout(() => {
+				this.killTimers.delete(id);
+				if (this.pids.get(id) === pid) this.kill(pid, "SIGKILL");
+			}, this.killGraceMs);
+			timer.unref();
+			this.killTimers.set(id, timer);
+		}
 		return true;
 	}
 
@@ -99,24 +122,55 @@ export class Jobs {
 		for (const id of [...this.pids.keys()]) this.cancel(id);
 	}
 
-	private kill(pid: number): void {
+	cleanup(): void {
+		for (const t of this.killTimers.values()) clearTimeout(t);
+		this.killTimers.clear();
 		try {
-			process.kill(-pid, "SIGTERM");
+			rmSync(this.logDir, { recursive: true, force: true });
+		} catch {
+			// best effort
+		}
+	}
+
+	private kill(pid: number, signal: NodeJS.Signals): void {
+		try {
+			process.kill(-pid, signal);
 		} catch {
 			// already gone
 		}
 	}
 }
 
-function readLog(path: string): string {
+export function readLogTail(path: string, maxBytes = MAX_LOG_READ_BYTES): string {
+	let fd: number | undefined;
 	try {
-		return readFileSync(path, "utf8");
+		fd = openSync(path, "r");
+		const size = fstatSync(fd).size;
+		if (size === 0) return "";
+		const start = Math.max(0, size - maxBytes);
+		const len = size - start;
+		const buf = Buffer.allocUnsafe(len);
+		const bytesRead = readSync(fd, buf, 0, len, start);
+		let text = buf.subarray(0, bytesRead).toString("utf8");
+		if (start > 0) {
+			const nl = text.indexOf("\n");
+			if (nl >= 0) text = text.slice(nl + 1);
+		}
+		return text;
 	} catch {
 		return "";
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// ignore
+			}
+		}
 	}
 }
 
-function tailOf(log: string, lines: number): string {
+export function tailOf(log: string, lines: number): string {
 	const all = log.replace(/\n+$/, "").split("\n");
 	return all.slice(-lines).join("\n");
 }

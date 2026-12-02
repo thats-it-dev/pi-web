@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import superpowersSwitch, { buildManualSkills, catalog, ENTRY_TYPE, FLOOR_ENTRY, forPi, manualOnly, MARKER, pairMode, PI_NOTES_PAIR, savedState, SOURCE, STATUS_KEY, STATUS_ON, withCatalog } from "../index.ts";
+import superpowersSwitch, { buildManualSkills, catalog, CATALOG_ENTRY_TYPE, ENTRY_TYPE, FLOOR_ENTRY, forPi, manualOnly, MARKER, pairMode, PI_NOTES_PAIR, savedState, SOURCE, STATUS_KEY, STATUS_ON, withCatalog } from "../index.ts";
 
 const entry = (on: boolean) => ({ type: "custom", customType: ENTRY_TYPE, data: { on } });
 
@@ -163,4 +163,50 @@ test("pairMode reads only the orchestrate flag", () => {
 	assert.equal(pairMode({ defaultModel: "spark/flash-auto", subagents: { defaultModel: "spark/qwen3.8-flash-next", orchestrate: true } }), true);
 	assert.equal(pairMode({ defaultModel: "spark/pair-auto", subagents: { defaultModel: "spark/qwen3.6-35b-a3b-sglang", orchestrate: false } }), false);
 	assert.equal(pairMode({ subagents: { orchestrate: "yes" } }), false);
+});
+
+test("buildManualSkills updates in place without deleting unchanged files and cleans stale skills", () => {
+	const src = mkdtempSync(join(tmpdir(), "sp-idem-src-"));
+	const out = join(mkdtempSync(join(tmpdir(), "sp-idem-out-")), "manual");
+	mkdirSync(join(src, "alpha"));
+	writeFileSync(join(src, "alpha", "SKILL.md"), "---\nname: alpha\n---\nbody");
+	writeFileSync(join(src, "alpha", "ref.md"), "r");
+	buildManualSkills(src, out);
+	const ino1 = lstatSync(join(out, "alpha", "SKILL.md")).ino;
+	mkdirSync(join(out, "stale-skill"));
+	writeFileSync(join(out, "stale-skill", "SKILL.md"), "old");
+	buildManualSkills(src, out);
+	const ino2 = lstatSync(join(out, "alpha", "SKILL.md")).ino;
+	assert.equal(ino2, ino1, "unchanged SKILL.md is not rewritten");
+	assert.equal(existsSync(join(out, "stale-skill")), false, "stale skill dir is removed");
+});
+
+test("toggling /superpowers on mid-session appends catalog at tail via sendMessage to preserve KV cache", () => {
+	const catDir = join(mkdtempSync(join(tmpdir(), "sp-mid-")), "manual");
+	buildManualSkills(undefined, catDir);
+	const handlers: Record<string, (e: any, c: any) => any> = {};
+	let command: ((args: string, ctx: any) => unknown) | undefined;
+	const sent: unknown[] = [];
+	superpowersSwitch(
+		{
+			on: (e, h) => (handlers[e] = h),
+			registerCommand: (_n, o) => (command = o.handler),
+			appendEntry: () => {},
+			sendMessage: (m, o) => sent.push([m, o]),
+		},
+		catDir,
+	);
+	const branch = [{ type: "message", message: { role: "user", content: "earlier turn" } }];
+	const ctx = { sessionManager: { getBranch: () => branch }, ui: { setStatus: () => {}, notify: () => {} } };
+	handlers.session_start({ reason: "startup" }, ctx);
+	command!("on", ctx);
+	assert.equal(sent.length, 1);
+	const [msg, opts] = sent[0] as [{ customType: string; content: string; display: boolean }, { triggerTurn?: boolean }];
+	assert.equal(msg.customType, CATALOG_ENTRY_TYPE);
+	assert.equal(msg.display, false);
+	assert.equal(opts.triggerTurn, false);
+	assert.ok(msg.content.startsWith(MARKER));
+	// Once present at tail in messages, withCatalog leaves the prefix completely untouched.
+	const msgs = [{ role: "user", content: "earlier turn" }, { role: "custom", content: msg.content }];
+	assert.equal(withCatalog(msgs, msg.content), msgs);
 });

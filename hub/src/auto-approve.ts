@@ -47,9 +47,13 @@ export interface ApprovalContext {
 export const SUBAGENT_ASK = /^Permission Required \(Subagent\)/;
 
 export function autoAnswer(d: Pick<Dialog, "method" | "options"> & { title?: string }, ctx: ApprovalContext): AutoAnswer | null {
-	if (ctx.mode === "auto" && !ctx.running && d.method === "select" && SUBAGENT_ASK.test(d.title ?? "")) {
-		const allow = findAllow((d.options ?? []).map((o) => String(o).trim()));
-		return allow === undefined ? null : { value: allow };
+	if (ctx.mode === "auto" && !ctx.running && SUBAGENT_ASK.test(d.title ?? "")) {
+		if (d.method === "confirm") return { confirmed: true };
+		if (d.method === "select") {
+			const allow = findAllow((d.options ?? []).map((o) => String(o).trim()));
+			return allow === undefined ? null : { value: allow };
+		}
+		return null;
 	}
 	if (ctx.mode === "manual" || !ctx.running) return null;
 	if (ctx.mode === "semi" && !(ctx.tool && benignTool(ctx.tool, ctx.cwd, ctx.uploadsDir))) return null;
@@ -96,9 +100,7 @@ export function benignCommand(command: string): boolean {
 		if (!seg) return false;
 		if (GIT_READ_ONLY.test(seg)) return true;
 		const word = seg.split(/\s+/)[0];
-		if (word === "sed" && /\s-i\b/.test(seg)) return false; // in-place edit
-		if (word === "awk" && /\bsystem\s*\(/.test(seg)) return false;
-		if (word === "find" && /\s-(delete|exec|ok|execdir)\b/.test(seg)) return false;
+		if (word === "find" && /\s-(delete|exec|ok|execdir|okdir|fprint|fprintf|fprint0|fls)\b/.test(seg)) return false;
 		return READ_ONLY.has(word);
 	});
 }

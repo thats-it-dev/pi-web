@@ -66,13 +66,11 @@ test("registers preview and forwards to the manager, then sets the status", asyn
 	assert.deepEqual(s.statuses, [["preview", "preview :1"]]);
 });
 
-test("refuses in a subagent worker without touching the manager", async () => {
+test("skips registering show_image, search_sessions and preview in a subagent worker", () => {
 	const s = setup({ PI_SUBAGENT_CHILD: "1" });
-	const r = await s.tools.get("preview").execute("id", {}, undefined, undefined, s.ctx);
-	assert.deepEqual(r, {
-		isError: true,
-		content: [{ type: "text", text: "preview is not available in a subagent worker: ask the orchestrator to open the preview." }],
-	});
+	assert.equal(s.tools.has("preview"), false);
+	assert.equal(s.tools.has("show_image"), false);
+	assert.equal(s.tools.has("search_sessions"), false);
 	assert.deepEqual(s.calls, []);
 	assert.deepEqual(s.statuses, []);
 });

@@ -1705,3 +1705,61 @@ test("rewriteNote: what a script changed, or that it changed nothing", async () 
 	assert.match(rewriteNote("/r", " src/a.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n"), /^\[pi-guard\] This script changed, in \/r:\nsrc\/a\.ts \| 2 \+-\n 1 file changed/);
 	assert.match(rewriteNote("/r", "  \n"), /changed no file in \/r\. .*read the lines again/);
 });
+
+test("shellCode prevents false blocks on quoted commit messages and heredoc prose", () => {
+	const commitMention = `cd ~/workspace/apps/keeb && git commit -m "fix git push and pr-wait handling"`;
+	assert.equal(checkToolCall("bash", { command: commitMention }, env()), undefined);
+	assert.equal(checkToolCall("bash", { command: `cat <<'EOF' > /tmp/note.txt\nrun npm ci and git reset --hard\nEOF` }, env()), undefined);
+	assert.equal(discards(`git commit -m "avoid git reset --hard"`), false);
+});
+
+test("inheritedChanges: negated keep or drop phrasing does not clear the inherited lock", () => {
+	const dir = "/home/m/workspace/apps/keeb";
+	const note = { type: "message", message: { role: "toolResult", content: [{ type: "text", text: inheritedNote(dir, ["src/a.ts"]) }] } };
+	const u = (text: string) => ({ type: "message", message: { role: "user", content: text } });
+	assert.deepEqual(inheritedChanges([note, u("don't keep it")], dir), ["src/a.ts"]);
+	assert.deepEqual(inheritedChanges([note, u("drop src/a.ts please")], dir), ["src/a.ts"]);
+	assert.deepEqual(inheritedChanges([note, u("keep it")], dir), []);
+});
+
+test("blockedRounds and branchRequests scope publish resets to the target repo", () => {
+	const keeb = "/home/m/workspace/apps/keeb";
+	const fret = "/home/m/workspace/apps/fret";
+	const res = (text: string, id?: string) => ({ type: "message", message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text }] } });
+	const prFret = { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "pf", name: "bash", arguments: { command: `node ~/.pi/agent/skills/thatsit-app/scripts/thatsit-app.ts pr ${fret} --title t --body b` } }] } };
+	assert.equal(blockedRounds([res(reviewBlockedMark(keeb, "aaaaaaa")), prFret, res("RESULT {}", "pf")], keeb), 1, "publishing fret does not wipe keeb's blocked rounds");
+	const u = (text: string) => ({ type: "message", message: { role: "user", content: text } });
+	assert.equal(branchRequests([u("fix keeb"), prFret, res("RESULT {}", "pf")], 2000, keeb, home), "fix keeb", "publishing fret does not wipe keeb's branch requests");
+});
+
+test("reviewVerdict/reviewBlocked handle case-insensitive no issues, flexible headings, and last verdict winning", () => {
+	assert.equal(reviewVerdict("No Issues Found."), true);
+	assert.equal(reviewVerdict("## Code Review\n- P2: minor naming"), true);
+	assert.equal(reviewVerdict("- **Merge verdict:** OK"), true);
+	assert.equal(reviewBlocked("## Review\nPrevious Verdict: BLOCK\nUpdated Merge verdict: OK"), false);
+	assert.equal(reviewBlocked("## Review\nVerdict: BLOCKED"), true);
+});
+
+test("verifiedSinceEdit and appsNeedingPr recognize script rewrites and per-app publishes", () => {
+	const keeb = "/home/m/workspace/apps/keeb";
+	const fret = "/home/m/workspace/apps/fret";
+	const verifyCall = { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "v", name: "bash", arguments: { command: `cd ${keeb} && npm run verify` } }] } };
+	const verifyOk = { type: "message", message: { role: "toolResult", toolCallId: "v", content: [{ type: "text", text: "ok" }] } };
+	const scriptEdit = { type: "message", message: { role: "toolResult", toolCallId: "s", content: [{ type: "text", text: `[pi-guard] This script changed, in ${keeb}:\n src/app.ts | 2 +-\nCheck that this is the change you meant and nothing else.` }] } };
+	assert.equal(verifiedSinceEdit([verifyCall, verifyOk, scriptEdit], keeb, home, home), false, "code script rewrite invalidates verify");
+	const msgs = [
+		{ role: "user", content: "edit both" },
+		{ role: "toolResult", content: [{ type: "text", text: `[pi-guard] This script changed, in ${keeb}:\n src/app.ts | 2 +-\nCheck that this is the change you meant and nothing else.` }] },
+		{ role: "assistant", content: [{ type: "toolCall", name: "edit", arguments: { path: `${fret}/src/a.ts` } }] },
+		{ role: "assistant", content: [{ type: "toolCall", name: "bash", arguments: { command: `node ~/.pi/agent/skills/thatsit-app/scripts/thatsit-app.ts pr ${fret} --title t --body b` } }] },
+	];
+	assert.deepEqual(appsNeedingPr(msgs, home, () => true), [keeb], "publishing fret leaves script-edited keeb needing a PR");
+});
+
+test("promptDigest records toolsHash and toolsChars", () => {
+	const d = promptDigest({ model: "m", messages: [{ role: "user", content: "hi" }], tools: [{ name: "read" }] });
+	assert.ok(d);
+	assert.equal(d.tools, 1);
+	assert.match(d.toolsHash, /^[0-9a-f]{10}$/);
+	assert.ok(d.toolsChars > 0);
+});

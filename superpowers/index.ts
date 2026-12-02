@@ -5,12 +5,13 @@
 // mandatory workflow (2026-11-25; the raw obra/superpowers checkout is gone, so nothing excluded can be found on disk).
 // The pi note on writing-plans and executing-plans switches to orchestrator wording when pi's settings say so.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ENTRY_TYPE = "pi-web-superpowers";
+export const CATALOG_ENTRY_TYPE = "pi-web-superpowers-catalog";
 export const STATUS_KEY = "superpowers";
 export const STATUS_ON = "superpowers on";
 /** The catalog message's first line; also how withCatalog tells it is already in the messages. */
@@ -68,19 +69,61 @@ export function forPi(name: string, md: string, notes: Record<string, string> = 
 export const SOURCE = join(dirname(fileURLToPath(import.meta.url)), "skills");
 const MANUAL = join(homedir(), ".pi", "agent", "tmp", "superpowers-manual");
 
-/** Writes manual-only copies of the vendored skills to `out`: each SKILL.md gains disable-model-invocation (and its
- *  pi note), every other file is a symlink to the original, so relative references still resolve. Returns `out`,
- *  or undefined when `src` is missing. */
+/** Writes manual-only copies of the vendored skills to `out` idempotently in place (no recursive delete race across
+ *  concurrent pi sessions): each SKILL.md gains disable-model-invocation (and its pi note) via atomic rename only when
+ *  changed, every other file is a symlink updated only when its target differs. Returns `out`, or undefined when `src`
+ *  is missing. */
 export function buildManualSkills(src = SOURCE, out = MANUAL, notes: Record<string, string> = {}): string | undefined {
 	if (!existsSync(src)) return undefined;
-	rmSync(out, { recursive: true, force: true });
+	mkdirSync(out, { recursive: true });
+	const wanted = new Set<string>();
 	for (const name of readdirSync(src)) {
-		const skill = join(src, name, "SKILL.md");
+		const srcDir = join(src, name);
+		const skill = join(srcDir, "SKILL.md");
 		if (!existsSync(skill)) continue;
+		wanted.add(name);
 		const dir = join(out, name);
 		mkdirSync(dir, { recursive: true });
-		for (const f of readdirSync(join(src, name))) if (f !== "SKILL.md") symlinkSync(join(src, name, f), join(dir, f));
-		writeFileSync(join(dir, "SKILL.md"), manualOnly(forPi(name, readFileSync(skill, "utf8"), notes)));
+		const entries = readdirSync(srcDir);
+		const keepFiles = new Set(entries);
+		for (const f of entries) {
+			if (f === "SKILL.md") continue;
+			const target = join(srcDir, f);
+			const link = join(dir, f);
+			let same = false;
+			try {
+				same = lstatSync(link).isSymbolicLink() && readlinkSync(link) === target;
+			} catch {
+				same = false;
+			}
+			if (!same) {
+				rmSync(link, { recursive: true, force: true });
+				try {
+					symlinkSync(target, link);
+				} catch (err) {
+					if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+				}
+			}
+		}
+		const dest = join(dir, "SKILL.md");
+		const content = manualOnly(forPi(name, readFileSync(skill, "utf8"), notes));
+		let current: string | undefined;
+		try {
+			current = readFileSync(dest, "utf8");
+		} catch {
+			current = undefined;
+		}
+		if (current !== content) {
+			const tmp = join(dir, `.SKILL.md.${process.pid}.${Date.now()}.tmp`);
+			writeFileSync(tmp, content);
+			renameSync(tmp, dest);
+		}
+		for (const existing of readdirSync(dir)) {
+			if (!keepFiles.has(existing) && !existing.startsWith(".SKILL.md.")) rmSync(join(dir, existing), { recursive: true, force: true });
+		}
+	}
+	for (const existing of readdirSync(out)) {
+		if (!wanted.has(existing)) rmSync(join(out, existing), { recursive: true, force: true });
 	}
 	return out;
 }
@@ -99,6 +142,7 @@ type PiApi = {
 	on(event: string, handler: (event: any, ctx: Ctx) => unknown): unknown;
 	registerCommand(name: string, options: { description?: string; handler: (args: string, ctx: Ctx) => Promise<void> | void }): void;
 	appendEntry(customType: string, data?: unknown): void;
+	sendMessage?(message: { customType: string; content: string; display: boolean }, options?: { triggerTurn?: boolean }): void;
 };
 
 /** The chat's switch: the last saved state on the branch, off when none (every session type, every session). */
@@ -132,17 +176,31 @@ export function catalog(dir = MANUAL): string {
 	return rows.length ? `${MARKER}\n\nSwitched on for this chat. When one clearly applies, read its SKILL.md with the read tool and follow it. A request whose details are all stated needs none of them: do the work.\n\n${rows.join("\n")}` : "";
 }
 
+function contentHasMarker(content: unknown): boolean {
+	if (typeof content === "string") return content.includes(MARKER);
+	if (Array.isArray(content)) {
+		for (const part of content) {
+			if (part && typeof part === "object" && (part as { type?: unknown }).type === "text" && typeof (part as { text?: unknown }).text === "string") {
+				if ((part as { text: string }).text.includes(MARKER)) return true;
+			}
+		}
+	}
+	return false;
+}
+
 /** Messages with the catalog after any compaction summary at the start; unchanged when already there. */
 export function withCatalog<M extends { role?: string; content?: unknown }>(messages: M[], text: string): M[] {
-	if (messages.some((m) => JSON.stringify(m.content ?? "").includes(MARKER))) return messages;
+	if (messages.some((m) => contentHasMarker(m.content))) return messages;
 	let at = 0;
 	while (at < messages.length && messages[at].role === "compactionSummary") at++;
 	const msg = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() } as unknown as M;
 	return [...messages.slice(0, at), msg, ...messages.slice(at)];
 }
 
-export default function superpowersSwitch(pi: PiApi): void {
+export default function superpowersSwitch(pi: PiApi, catalogDir = MANUAL): void {
 	let on = false;
+	let catalogCache: string | null = null;
+	const getCatalog = () => (catalogCache ??= catalog(catalogDir));
 	const show = (ctx: Ctx) => ctx.ui?.setStatus(STATUS_KEY, on ? STATUS_ON : undefined);
 
 	pi.on("resources_discover", () => {
@@ -152,7 +210,8 @@ export default function superpowersSwitch(pi: PiApi): void {
 		} catch {
 			settings = undefined; // no settings: inline wording
 		}
-		const dir = buildManualSkills(undefined, undefined, pairMode(settings) ? PI_NOTES_PAIR : {});
+		const dir = buildManualSkills(undefined, catalogDir, pairMode(settings) ? PI_NOTES_PAIR : {});
+		catalogCache = null;
 		return dir ? { skillPaths: [dir] } : undefined;
 	});
 
@@ -173,6 +232,17 @@ export default function superpowersSwitch(pi: PiApi): void {
 			on = next;
 			pi.appendEntry(ENTRY_TYPE, { on });
 			pi.appendEntry(FLOOR_ENTRY, { level: on ? FLOOR : null });
+			// When toggled on mid-session, append the catalog at the current tail as a custom_message so
+			// we preserve the KV prefix cache instead of splicing a message at index 0.
+			if (on && pi.sendMessage) {
+				const branch = [...(ctx.sessionManager?.getBranch() ?? [])] as { type?: string; content?: unknown; message?: { content?: unknown } }[];
+				const hasHistory = branch.some((e) => e.type === "message");
+				const alreadyHasCatalog = branch.some((e) => contentHasMarker(e.content) || contentHasMarker(e.message?.content));
+				if (hasHistory && !alreadyHasCatalog) {
+					const text = getCatalog();
+					if (text) pi.sendMessage({ customType: CATALOG_ENTRY_TYPE, content: text, display: false }, { triggerTurn: false });
+				}
+			}
 			show(ctx);
 			ctx.ui?.notify(on ? "Superpowers on for this chat: the skills are listed for the model." : "Superpowers off: use /skill:<name> to run one.", "info");
 		},
@@ -180,7 +250,7 @@ export default function superpowersSwitch(pi: PiApi): void {
 
 	pi.on("context", (event) => {
 		if (!on) return undefined;
-		const text = catalog();
+		const text = getCatalog();
 		return text ? { messages: withCatalog(event.messages ?? [], text) } : undefined;
 	});
 }

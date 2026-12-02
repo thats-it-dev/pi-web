@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Jobs, doneText, type Job } from "../jobs.ts";
+import { Jobs, doneText, readLogTail, type Job } from "../jobs.ts";
 
 function setup() {
 	const exits: Job[] = [];
@@ -119,4 +119,29 @@ test("a green CI wait tells the model Michael merges; a failed wait or a ship do
 	assert.match(doneText({ ...prWait, command: prWait.command.replace("pr-wait", "gateway-pr-wait") }, "x\n"), /Michael merges/);
 	assert.doesNotMatch(doneText({ ...prWait, exitCode: 1 }, "x\n"), /Michael merges/);
 	assert.doesNotMatch(doneText(base, "x\n"), /Michael merges/, "ship deploys the first version; there is no PR");
+});
+
+test("readLogTail bounds reads to the tail chunk without OOM", () => {
+	const dir = mkdtempSync(join(tmpdir(), "bg-tail-"));
+	const p = join(dir, "big.log");
+	writeFileSync(p, "first-line\n" + "a".repeat(2000) + "\nlast-line\n");
+	const chunk = readLogTail(p, 64);
+	assert.doesNotMatch(chunk, /first-line/);
+	assert.match(chunk, /last-line/);
+});
+
+test("cancel escalates SIGTERM to SIGKILL for processes that trap SIGTERM, and cleanup removes logs", async () => {
+	const logDir = mkdtempSync(join(tmpdir(), "bg-kill-"));
+	let resolveDone!: (j: Job) => void;
+	const exited = new Promise<Job>((res) => {
+		resolveDone = res;
+	});
+	const jobs = new Jobs({ logDir, onExit: (j) => resolveDone(j), killGraceMs: 150 });
+	const job = jobs.start("trap '' TERM; sleep 30", process.cwd());
+	setTimeout(() => jobs.cancel(job.id), 100);
+	const done = await Promise.race([exited, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("SIGKILL escalation timed out")), 3000))]);
+	assert.equal(done.state, "cancelled");
+	assert.equal(done.signal, "SIGKILL");
+	jobs.cleanup();
+	assert.equal(existsSync(job.logPath), false, "cleanup removes log dir");
 });

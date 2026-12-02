@@ -1,15 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import piGuard, { codeChanged, mainBranch, onTrunk, repoRoot, docsChanged, mergedBranch, needsPr, scopeReview, screenUpToDate, snapshot, switchToMain, uiChanged, upToDate } from "../index.ts";
-import { KIT_PATTERNS_MARK, previewNote, MERGE_NUDGE_TYPE, NUDGE_TYPE, PR_NUDGE_TYPE, REASONS, reviewBlockedMark, lastReview, reviewMark, reviewPendingMark, REVIEW_UNSCOPED, screenMark, TODO_NUDGE_TYPE } from "../rules.ts";
+import piGuard, { codeChanged, mainBranch, onTrunk, repoRoot, docsChanged, mergedBranch, needsPr, rotateLog, scopeReview, screenUpToDate, snapshot, stabilizeMemoryPrompt, switchToMain, uiChanged, upToDate, workTree } from "../index.ts";
+import { KIT_PATTERNS_MARK, previewNote, MERGE_NUDGE_TYPE, NUDGE_TYPE, PR_NUDGE_TYPE, REASONS, REVIEW_ROUNDS_OPEN, reviewBlockedMark, lastReview, reviewMark, reviewPendingMark, REVIEW_UNSCOPED, screenMark, TODO_NUDGE_TYPE } from "../rules.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const testHome = mkdtempSync(join(tmpdir(), "pi-guard-home-"));
 
 function load(gitNeedsPr: (dir: string) => boolean = () => false, env: Record<string, string | undefined> = {}) {
 	const handlers: Record<string, (event: any, ctx: any) => any> = {};
-	piGuard({ on: (event, handler) => void (handlers[event] = handler) }, gitNeedsPr, env);
+	piGuard({ on: (event, handler) => void (handlers[event] = handler) }, gitNeedsPr, { HOME: testHome, ...env });
 	return handlers;
 }
 
@@ -32,7 +34,7 @@ test("a chat session gets no stall, to-do or PR nudge, but still the merge nudge
 	const settle = (messages: unknown[], ctx: unknown = { cwd: "/", sessionManager: { getBranch: () => [] } }, gitNeedsPr: (d: string) => boolean = () => false) =>
 		load(gitNeedsPr, chatEnv).agent_before_settle({ outcome: "completed", context: { canContinue: false, contextMessages: messages } }, ctx);
 	assert.equal(settle(stalled), undefined, "no stall nudge");
-	const keeb = join(homedir(), "workspace", "apps", "keeb");
+	const keeb = join(testHome, "workspace", "apps", "keeb");
 	const finished = [
 		{ role: "user", content: "fix it" },
 		{ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "edit", arguments: { path: `${keeb}/src/app-main.ts` } }] },
@@ -88,7 +90,7 @@ test("a finished run with open to-dos on the branch gets the to-do nudge", () =>
 });
 
 test("a finished run that changed an app and left it unpublished gets the PR nudge", () => {
-	const keeb = join(homedir(), "workspace", "apps", "keeb");
+	const keeb = join(testHome, "workspace", "apps", "keeb");
 	const finished = [
 		{ role: "user", content: "use the kit panel" },
 		{ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "edit", arguments: { path: `${keeb}/src/app-main.ts` } }] },
@@ -194,7 +196,7 @@ test("scopeReview: blocks before verify, then writes the diff since main and rew
 	assert.match(String(input.task), /- src\/new\.ts \(\+1 -0\)/, "untracked files are in the diff");
 	assert.doesNotMatch(String(input.task), /package-lock/);
 	assert.match(String(input.task), /daily goal$/);
-	const diff = readFileSync("/tmp/keeb-review.diff", "utf8");
+	const diff = readFileSync(`/tmp/keeb-${r.snap.slice(0, 8)}-review.diff`, "utf8");
 	assert.match(diff, /\+export const a = 2;/);
 	assert.doesNotMatch(diff, /package-lock/);
 });
@@ -455,7 +457,7 @@ test("a resume on a worker whose stopped run carried a follow-up gets the withdr
 		msg("toolResult", { toolCallId: "c3", isError: false, content: [{ type: "text", text: "Stop requested." }] }),
 	];
 	const input = { action: "resume", id: L, message: "Swap the icon for the lucide gear." };
-	assert.equal(h.tool_call({ toolName: "subagent", toolCallId: "c4", input }, { cwd: homedir(), sessionManager: { getBranch: () => entries } }), undefined);
+	assert.equal(h.tool_call({ toolName: "subagent", toolCallId: "c4", input }, { cwd: testHome, sessionManager: { getBranch: () => entries } }), undefined);
 	assert.match(input.message, /^\[pi-guard\] Michael stopped your previous run before it finished, which withdraws the follow-up it carried: "Remove the dialog border\."\. .*\n\nSwap the icon for the lucide gear\.$/s);
 });
 
@@ -793,7 +795,7 @@ test("a resume of a reviewer run is scoped like a fresh review: gated, briefed w
 	const ctx = { cwd: dir, sessionManager: { getBranch: () => branch } };
 	const input: Record<string, unknown> = { action: "resume", id: "aaaa1111", message: "Your P1s are fixed in 9a0e059." };
 	assert.equal(h.tool_call({ toolName: "subagent", toolCallId: "r4", input }, ctx), undefined);
-	assert.match(String(input.message), /^\[Review scope, set by pi-guard\. Follow it exactly\.\][\s\S]*Diff: \/tmp\/keeb-review\.diff[\s\S]*\[The parent's request\]\nYour P1s are fixed in 9a0e059\.$/);
+	assert.match(String(input.message), /^\[Review scope, set by pi-guard\. Follow it exactly\.\][\s\S]*Diff: \/tmp\/keeb-[0-9a-f]{8}-review\.diff[\s\S]*\[The parent's request\]\nYour P1s are fixed in 9a0e059\.$/);
 	assert.match(String(input.message), /src\/a\.ts/);
 	assert.equal(input.task, undefined);
 	assert.equal(input.cwd, undefined);
@@ -835,7 +837,7 @@ test("a reviewer or worker launch runs on the session's model when the configure
 	const wr = handlers.tool_result({ toolCallId: "m2", toolName: "subagent", content: [{ type: "text", text: "Implemented the toggle." }], isError: false }, ctx("inkling-2-mini"));
 	assert.match(txt(wr), /\[pi-guard\] ran on spark\/inkling-2-mini\./, "the worker's pinned model");
 	const fr = handlers.tool_result({ toolCallId: "m3", toolName: "subagent", content: [{ type: "text", text: "## Review\n- Merge verdict: OK" }], isError: false }, ctx("flash-auto"));
-	assert.match(txt(fr), /\[pi-guard\] ran on spark\/flash-auto\./, "the configured model was left on, so it ran on the session model");
+	assert.match(txt(fr), /\[pi-guard\] ran on spark\/qwen3\.8-flash-next\./, "the configured resident model is reported accurately");
 });
 
 test("a subagent launch records a block in the block log; a passing call does not", () => {
@@ -1093,7 +1095,7 @@ test("no-op calls spread over a long run are not a loop, and real commands never
 });
 
 test("a turn ended by the no-op stop is not sent back to work by a nudge", () => {
-	const keeb = join(homedir(), "workspace", "apps", "keeb");
+	const keeb = join(testHome, "workspace", "apps", "keeb");
 	const messages = [
 		{ role: "user", content: "fix it" },
 		{ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "edit", arguments: { path: `${keeb}/src/app-main.ts` } }] },
@@ -1138,4 +1140,105 @@ test("a script that rewrites a file in an app runs, and its result says what it 
 	assert.match(added, /src\/b\.ts \| 1 \+/);
 	assert.equal(h.tool_call({ toolName: "bash", input: { command: "cd ~/workspace/apps/demo && sed -n 1,5p src/a.ts" }, toolCallId: "c5" }, { cwd: home }), undefined);
 	assert.equal(h.tool_result({ toolName: "bash", toolCallId: "c5", content: [{ type: "text", text: "x" }] }, { cwd: home }), undefined, "no note on a read");
+});
+
+test("stabilizeMemoryPrompt caches and restores ## Memory on non-user turns and strips it in children", () => {
+	const state: { cachedSuffix?: string } = {};
+	const mem = "\n\n## Memory\n- Michael prefers concise diffs";
+	const p1 = { model: "spark/inkling-2-mini", messages: [{ role: "system", content: "Base prompt" + mem }, { role: "user", content: "hi" }] };
+	assert.equal(stabilizeMemoryPrompt(p1, false, state), undefined, "first turn caches suffix without rewriting");
+	assert.equal(state.cachedSuffix, mem);
+	const p2 = { model: "spark/inkling-2-mini", messages: [{ role: "system", content: "Base prompt" }, { role: "user", content: "subagent-notify" }] };
+	const restored = stabilizeMemoryPrompt(p2, false, state) as { messages: { content: string }[] };
+	assert.equal(restored.messages[0].content, "Base prompt" + mem, "missing memory suffix restored for KV cache stability");
+	const childStripped = stabilizeMemoryPrompt(p1, true, {}) as { messages: { content: string }[] };
+	assert.equal(childStripped.messages[0].content, "Base prompt", "subagent child has user memory stripped");
+});
+
+test("static session_start tool loadout trims chat/code tools and /tools all restores them", () => {
+	let active = ["read", "edit", "bash", "bg_bash", "bg_status", "bg_cancel", "todo", "memory_remember", "memory_forget", "memory_restore"];
+	const handlers: Record<string, (event: any, ctx: any) => any> = {};
+	const commands: Record<string, (args: string, ctx: any) => any> = {};
+	const api = {
+		on: (event: string, handler: (event: any, ctx: any) => any) => void (handlers[event] = handler),
+		getActiveTools: () => active,
+		setActiveTools: (names: string[]) => void (active = names),
+		getAllTools: () => ["read", "edit", "bash", "bg_bash", "bg_status", "bg_cancel", "todo", "memory_remember", "memory_forget", "memory_restore"].map((name) => ({ name })),
+		registerCommand: (name: string, opts: { handler: (args: string, ctx: any) => any }) => void (commands[name] = opts.handler),
+	};
+	piGuard(api, () => false, { HOME: testHome, PI_WEB_SESSION_TYPE: "chat" });
+	handlers.session_start({}, { cwd: testHome });
+	assert.deepEqual(active, ["read", "edit", "bash", "memory_remember", "memory_forget", "memory_restore"]);
+	commands.tools("all", { cwd: testHome });
+	assert.equal(active.length, 10, "/tools all restores all tools");
+
+	active = ["read", "edit", "bash", "bg_bash", "todo", "memory_remember", "memory_forget", "memory_restore"];
+	piGuard(api, () => false, { HOME: testHome });
+	handlers.session_start({}, { cwd: testHome });
+	assert.deepEqual(active, ["read", "edit", "bash", "bg_bash", "todo", "memory_remember"]);
+});
+
+test("four identical consecutive tool calls terminate the turn with REASONS.stuckRepeat", () => {
+	const h = load();
+	const ctx = { cwd: testHome, sessionManager: { getBranch: () => [] } };
+	const call = { toolName: "bash", input: { command: "git status" } };
+	assert.equal(h.tool_call({ ...call, toolCallId: "r1" }, ctx), undefined);
+	assert.equal(h.tool_call({ ...call, toolCallId: "r2" }, ctx), undefined);
+	assert.equal(h.tool_call({ ...call, toolCallId: "r3" }, ctx), undefined);
+	assert.deepEqual(h.tool_call({ ...call, toolCallId: "r4" }, ctx), { block: true, reason: REASONS.stuckRepeat, terminate: true });
+	// Counter resets on before_agent_start.
+	h.before_agent_start({ systemPrompt: "sys" }, ctx);
+	assert.equal(h.tool_call({ ...call, toolCallId: "r5" }, ctx), undefined);
+});
+
+test("first call into a dirty app blocks immediate git commit and does not drop inherited note if first call is blocked", () => {
+	const { home, dir } = appRepo();
+	writeFileSync(join(dir, "src", "a.ts"), "export const a = 99;\n");
+	const h = load(() => false, { HOME: home });
+	const ctx = { cwd: dir, sessionManager: { getBranch: () => [] } };
+	// First call is a commit on dirty inherited file -> blocked immediately!
+	const blk = h.tool_call({ toolName: "bash", toolCallId: "c1", input: { command: `cd ${dir} && git commit -am "oops"` } }, ctx);
+	assert.match(blk?.reason ?? "", /was changed before this session/);
+	// Because c1 was blocked, the next allowed call (c2) still receives the inherited note.
+	assert.equal(h.tool_call({ toolName: "bash", toolCallId: "c2", input: { command: `cd ${dir} && git status` } }, ctx), undefined);
+	const res = h.tool_result({ toolName: "bash", toolCallId: "c2", content: [{ type: "text", text: "M src/a.ts" }] }, ctx);
+	const txt = res.content.map((c: any) => c.text ?? "").join("\n");
+	assert.match(txt, /\[pi-guard\] inherited changes/);
+});
+
+test("scopeReview blocks a 3rd review with REVIEW_ROUNDS_OPEN once 2 async BLOCK rounds already landed", () => {
+	const { home, dir } = appRepo();
+	writeFileSync(join(dir, "src", "a.ts"), "export const a = 42;\n");
+	const branch = [
+		...ready(dir),
+		msg("toolResult", { toolCallId: "r1", content: [{ type: "text", text: reviewPendingMark(dir, "1111111", "run-1") }] }),
+		msg("toolResult", { toolCallId: "r2", content: [{ type: "text", text: reviewPendingMark(dir, "2222222", "run-2") }] }),
+	];
+	const res = scopeReview({ agent: "reviewer", task: `Review ${dir}` }, branch, home, home, () => [], undefined, () => "complete", () => "## Review\n- Merge verdict: BLOCK");
+	assert.deepEqual(res, { block: true, reason: REVIEW_ROUNDS_OPEN });
+});
+
+test("tool_result truncates oversized bash output and preserves spill path", () => {
+	const h = load();
+	const ctx = { cwd: testHome, sessionManager: { getBranch: () => [] } };
+	const big = Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join("\n");
+	const res = h.tool_result({ toolName: "bash", toolCallId: "big-1", content: [{ type: "text", text: big }] }, ctx);
+	assert.ok(res);
+	const txt = res.content[0].text as string;
+	assert.match(txt, /\[pi-guard: truncated from 300 lines/);
+	assert.match(txt, /line 1\b/);
+	assert.match(txt, /line 300\b/);
+	h.session_shutdown({}, ctx);
+});
+
+test("workTree clean fast-path and snapshot HEAD reuse avoid dangling commits; rotateLog rotates oversized logs", () => {
+	const { dir } = appRepo();
+	const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+	const headTree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: dir, encoding: "utf8" }).trim();
+	assert.equal(workTree(dir), headTree);
+	assert.equal(snapshot(dir), head, "clean tree snapshot reuses HEAD");
+	const f = join(testHome, "rot.jsonl");
+	writeFileSync(f, "x".repeat(200));
+	rotateLog(f, 100);
+	assert.equal(readFileSync(`${f}.1`, "utf8").length, 200);
 });

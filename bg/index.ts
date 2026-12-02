@@ -1,9 +1,8 @@
 // bg: run long shell commands in the background and wake pi when they exit.
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
 import { Type } from "typebox";
-import { DONE_TYPE, Jobs, STATUS_KEY, doneText, type Job } from "./jobs.ts";
+import { DONE_TYPE, Jobs, STATUS_KEY, doneText, tailOf, type Job } from "./jobs.ts";
 
 interface CtxLike {
 	cwd: string;
@@ -33,7 +32,10 @@ interface PiLike {
 
 const reply = (text: string, extra: Partial<ToolResult> = {}): ToolResult => ({ content: [{ type: "text", text }], ...extra });
 
-export default function bg(pi: PiLike, opts: { logDir?: string } = {}): void {
+export default function bg(pi: PiLike, opts: { logDir?: string; env?: NodeJS.ProcessEnv } = {}): void {
+	const env = opts.env ?? process.env;
+	// Subagent children never run background CI waits; skip registering bg_* tools to keep child prompts lean.
+	if (env.PI_SUBAGENT_CHILD) return;
 	let ctx: CtxLike | undefined;
 	let closing = false;
 
@@ -46,14 +48,9 @@ export default function bg(pi: PiLike, opts: { logDir?: string } = {}): void {
 		logDir: opts.logDir ?? join(tmpdir(), "pi-bg", String(process.pid)),
 		onExit: (job: Job) => {
 			if (closing) return;
-			let log = "";
-			try {
-				log = readFileSync(job.logPath, "utf8");
-			} catch {
-				// no output
-			}
+			const log = jobs.readTail(job.id);
 			pi.sendMessage(
-				{ customType: DONE_TYPE, content: doneText(job, log), display: true, details: { id: job.id, command: job.command, state: job.state, exitCode: job.exitCode, signal: job.signal, durationMs: (job.endedAt ?? job.startedAt) - job.startedAt, tail: jobs.tail(job.id, 60) } },
+				{ customType: DONE_TYPE, content: doneText(job, log), display: true, details: { id: job.id, command: job.command, state: job.state, exitCode: job.exitCode, signal: job.signal, durationMs: (job.endedAt ?? job.startedAt) - job.startedAt, tail: tailOf(log, 60) } },
 				{ triggerTurn: true, deliverAs: "followUp" },
 			);
 			refreshStatus();
@@ -116,6 +113,7 @@ export default function bg(pi: PiLike, opts: { logDir?: string } = {}): void {
 	pi.on("session_shutdown", () => {
 		closing = true;
 		jobs.killAll();
+		jobs.cleanup();
 		ctx?.ui.setStatus(STATUS_KEY, undefined);
 	});
 }
