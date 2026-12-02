@@ -5,9 +5,10 @@
  * Returns `undefined` when the key is not handled (so the caller leaves the event alone),
  * and `null` for rest (Escape, or nothing to step through).
  * The first stepping key from rest starts at the latest item, because rest shows the latest.
- * Up/Down are handled only when `vstep` is given (the heatmap steps by week).
+ * Left/Right step by `hstep` (default 1; 7 on a column-major heatmap to move a week).
+ * Up/Down are handled only when `vstep` is given (1 on the heatmap to move a day).
  */
-export function stepIndex(current: number | null, key: string, count: number, vstep?: number): number | null | undefined {
+export function stepIndex(current: number | null, key: string, count: number, vstep?: number, hstep = 1): number | null | undefined {
 	if (key === "Escape") return null;
 	const last = count - 1;
 	let delta: number;
@@ -17,10 +18,10 @@ export function stepIndex(current: number | null, key: string, count: number, vs
 		case "End":
 			return count > 0 ? last : null;
 		case "ArrowLeft":
-			delta = -1;
+			delta = -hstep;
 			break;
 		case "ArrowRight":
-			delta = 1;
+			delta = hstep;
 			break;
 		case "ArrowUp":
 			if (vstep === undefined) return undefined;

@@ -129,8 +129,13 @@ export class TkHeatmap extends ChartBase {
 		return c ? (this.rows.get(c.day) ?? { day: c.day }) : null;
 	}
 
-	protected vstep(): number {
+	// Column-major grid (weeks = columns, Mon..Sun = rows): Left/Right moves a week, Up/Down moves a day.
+	protected hstep(): number {
 		return 7;
+	}
+
+	protected vstep(): number {
+		return 1;
 	}
 
 	protected readoutText(i: number | null): string {
@@ -160,6 +165,25 @@ export class TkHeatmap extends ChartBase {
 
 	// ---- pointer ----
 
+	private cellAt(clientX: number, clientY: number): number {
+		const grid = this.renderRoot.querySelector(".grid");
+		if (!grid || this.cells.length === 0) return -1;
+		const r = grid.getBoundingClientRect();
+		const x = clientX - r.left;
+		const y = clientY - r.top;
+		if (x < 0 || y < 0 || x > r.width || y > r.height) return -1;
+		const stride = this.cellPx + GAP;
+		const col = Math.floor(x / stride);
+		const row = Math.min(6, Math.floor(y / stride));
+		const idx = col * 7 + row;
+		return idx >= 0 && idx < this.cells.length ? idx : -1;
+	}
+
+	private onPlotPointer = (e: PointerEvent): void => {
+		const i = this.cellAt(e.clientX, e.clientY);
+		if (i >= 0) this.setActive(i);
+	};
+
 	private onLeave = (): void => {
 		// A keyboard user's readout stays put when the pointer wanders off.
 		if (this.renderRoot.querySelector(".plot:focus-visible")) return;
@@ -187,6 +211,8 @@ export class TkHeatmap extends ChartBase {
 				style="--cols:${cols};--cell:${this.cellPx}px;width:${cols * this.cellPx + (cols - 1) * GAP}px;max-width:100%"
 				@keydown=${this.onPlotKeydown}
 				@blur=${this.onPlotBlur}
+				@pointerdown=${this.onPlotPointer}
+				@pointermove=${this.onPlotPointer}
 				@pointerleave=${this.onLeave}
 				@pointercancel=${this.onLeave}
 			>
@@ -197,9 +223,7 @@ export class TkHeatmap extends ChartBase {
 							class="cell l${this.level(i)} ${a === i ? "on" : ""}"
 							data-day=${c.day}
 							style="grid-column:${c.col + 1};grid-row:${c.row + 1}"
-							@pointerdown=${() => this.setActive(i)}
 							@pointerenter=${() => this.setActive(i)}
-							@pointermove=${() => this.setActive(i)}
 						></div>`,
 					)}
 				</div>

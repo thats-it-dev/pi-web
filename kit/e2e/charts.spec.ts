@@ -414,7 +414,7 @@ test("heatmap: zero and missing are the same empty color", async ({ page }) => {
 	expect(await fill(busy)).not.toBe(panel);
 });
 
-test("heatmap keyboard: ArrowUp moves a week", async ({ page }) => {
+test("heatmap keyboard: ArrowLeft moves a week and ArrowUp moves a day", async ({ page }) => {
 	await calReady(page);
 	const cal: any[] = await page.evaluate(() => (window as any).demo.cal);
 	const readout = page.locator("#cal-aside .readout");
@@ -430,10 +430,10 @@ test("heatmap keyboard: ArrowUp moves a week", async ({ page }) => {
 	await page.keyboard.press("End");
 	await expect(readout).toHaveText(await want("2026-11-09"));
 	await expect(page.locator("#cal-aside .cell.on")).toHaveAttribute("data-day", "2026-11-09");
-	await page.keyboard.press("ArrowUp");
+	await page.keyboard.press("ArrowLeft");
 	await expect(readout).toHaveText(await want("2026-11-02"));
 	await expect(page.locator("#cal-aside .cell.on")).toHaveAttribute("data-day", "2026-11-02");
-	await page.keyboard.press("ArrowLeft");
+	await page.keyboard.press("ArrowUp");
 	await expect(page.locator("#cal-aside .cell.on")).toHaveAttribute("data-day", "2026-11-01");
 });
 
@@ -443,7 +443,7 @@ test("heatmap: readout keeps its day when the layout shrinks", async ({ page }) 
 	await page.locator("#cal-aside .plot").scrollIntoViewIfNeeded();
 	await page.locator("#cal-aside .plot").focus();
 	await page.keyboard.press("End");
-	await page.keyboard.press("ArrowLeft");
+	await page.keyboard.press("ArrowUp");
 	const nov8 = await fmtDay(page, "2026-11-08");
 	await expect(readout).toHaveText(new RegExp(`^${nov8} · `));
 	const before = await readout.textContent();
@@ -451,6 +451,42 @@ test("heatmap: readout keeps its day when the layout shrinks", async ({ page }) 
 	await expect.poll(() => page.locator("#cal-aside .cell").count()).toBeLessThan(78);
 	await expect(page.locator("#cal-aside .cell.on")).toHaveAttribute("data-day", "2026-11-08");
 	expect(await readout.textContent()).toBe(before);
+});
+
+test("heatmap and bars: touch drag scrubs across cells and rows via plot pointermove", async ({ page }, info) => {
+	test.skip(info.project.name !== "phone", "touch only");
+	await allCharts(page);
+	await expect(page.locator("tk-shell aside.details")).toBeInViewport({ ratio: 1 });
+	// Heatmap touch scrub across columns
+	const calPlot = page.locator("#cal-aside .plot");
+	await calPlot.scrollIntoViewIfNeeded();
+	const firstCell = (await page.locator("#cal-aside .cell").first().boundingBox())!;
+	const lastCell = (await page.locator("#cal-aside .cell").last().boundingBox())!;
+	await calPlot.evaluate((p, [x, y]) => {
+		p.dispatchEvent(new PointerEvent("pointerdown", { clientX: x, clientY: y, pointerType: "touch", pointerId: 9, isPrimary: true, bubbles: true, composed: true }));
+	}, [firstCell.x + firstCell.width / 2, firstCell.y + firstCell.height / 2] as const);
+	const onCell = page.locator("#cal-aside .cell.on");
+	await expect(onCell).toHaveCount(1);
+	const dayA = (await onCell.getAttribute("data-day"))!;
+	await calPlot.evaluate((p, [x, y]) => {
+		p.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, pointerType: "touch", pointerId: 9, isPrimary: true, bubbles: true, composed: true }));
+	}, [lastCell.x + lastCell.width / 2, lastCell.y + lastCell.height / 2] as const);
+	await expect(onCell).not.toHaveAttribute("data-day", dayA);
+	// Bars touch scrub across rows
+	const barsPlot = page.locator("#bars-aside .plot");
+	await barsPlot.scrollIntoViewIfNeeded();
+	const row0 = (await page.locator("#bars-aside .row").first().boundingBox())!;
+	const row2 = (await page.locator("#bars-aside .row").nth(2).boundingBox())!;
+	const barsReadout = page.locator("#bars-aside .readout");
+	await barsPlot.evaluate((p, [x, y]) => {
+		p.dispatchEvent(new PointerEvent("pointerdown", { clientX: x, clientY: y, pointerType: "touch", pointerId: 10, isPrimary: true, bubbles: true, composed: true }));
+	}, [row0.x + 10, row0.y + row0.height / 2] as const);
+	await expect(barsReadout).toContainText("·");
+	const textA = (await barsReadout.textContent())!;
+	await barsPlot.evaluate((p, [x, y]) => {
+		p.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, pointerType: "touch", pointerId: 10, isPrimary: true, bubbles: true, composed: true }));
+	}, [row2.x + 10, row2.y + row2.height / 2] as const);
+	await expect(barsReadout).not.toHaveText(textA);
 });
 
 // ---- accessibility ----
@@ -667,4 +703,68 @@ test("timeseries: an isolated day is drawn as a dot", async ({ page }) => {
 	await expect(dots).toHaveCount(1);
 	expect(await dots.getAttribute("r")).toBe("2");
 	expect(await dots.evaluate((c) => getComputedStyle(c).fill)).toBe(await resolveColor(page, "--chart-1"));
+});
+
+test("timeseries: end dots draw on all visible series and legend buttons toggle them", async ({ page }) => {
+	await tsReady(page);
+	await expect(page.locator("#ts-aside circle.end")).toHaveCount(2);
+	await expect(page.locator("#ts-aside path.line")).toHaveCount(2);
+	await expect(page.locator("#ts-aside path.band")).toHaveCount(1);
+
+	const btn2 = page.locator('#ts-aside .legend button[data-y="strokeWpm"]');
+	const btn1 = page.locator('#ts-aside .legend button[data-y="wpm"]');
+	await expect(btn2).toHaveAttribute("aria-pressed", "true");
+	await btn2.click();
+	await expect(btn2).toHaveAttribute("aria-pressed", "false");
+	await expect(page.locator("#ts-aside path.line")).toHaveCount(1);
+	await expect(page.locator("#ts-aside circle.end")).toHaveCount(1);
+	await expect(page.locator("#ts-aside path.band")).toHaveCount(0);
+
+	// Cannot hide the last visible series.
+	await btn1.click();
+	await expect(btn1).toHaveAttribute("aria-pressed", "true");
+	await expect(page.locator("#ts-aside path.line")).toHaveCount(1);
+
+	// Clicking series 2 again restores it and the band.
+	await btn2.click();
+	await expect(btn2).toHaveAttribute("aria-pressed", "true");
+	await expect(page.locator("#ts-aside path.line")).toHaveCount(2);
+	await expect(page.locator("#ts-aside circle.end")).toHaveCount(2);
+	await expect(page.locator("#ts-aside path.band")).toHaveCount(1);
+});
+
+test("bars: sort attribute orders rows and .name carries full title", async ({ page }) => {
+	await barsReady(page);
+	await page.evaluate(() => {
+		const el = document.createElement("tk-bars") as any;
+		el.id = "bars-sort";
+		el.setAttribute("label", "k");
+		el.setAttribute("value", "v");
+		el.setAttribute("sort", "desc");
+		el.data = [{ k: "mid", v: 20 }, { k: "none", v: null }, { k: "hi", v: 50 }, { k: "lo", v: 10 }];
+		document.getElementById("main-charts")!.append(el);
+	});
+	const names = page.locator("#bars-sort .name");
+	await expect(names).toHaveText(["hi", "mid", "lo", "none"]);
+	await expect(names.first()).toHaveAttribute("title", "hi");
+	await page.locator("#bars-sort").evaluate((el) => el.setAttribute("sort", "asc"));
+	await expect(names).toHaveText(["lo", "mid", "hi", "none"]);
+});
+
+test("stat: href wraps in a link and hint sets title and aria-description", async ({ page }) => {
+	await ready(page);
+	await page.evaluate(() => {
+		const el = document.createElement("tk-stat") as any;
+		el.id = "stat-link";
+		el.setAttribute("label", "Latency");
+		el.setAttribute("value", "42");
+		el.setAttribute("unit", "ms");
+		el.setAttribute("href", "#latency");
+		el.setAttribute("hint", "Median over the last 7 days");
+		document.getElementById("main-charts")!.append(el);
+	});
+	const link = page.locator("#stat-link a.link");
+	await expect(link).toHaveAttribute("href", "#latency");
+	await expect(link).toHaveAttribute("title", "Median over the last 7 days");
+	await expect(link).toHaveAttribute("aria-description", "Median over the last 7 days");
 });

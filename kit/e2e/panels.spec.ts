@@ -363,3 +363,30 @@ test("the details button's name includes its badge", async ({ page }) => {
 	await ready(page);
 	await expect(page.getByRole("button", { name: "Details, 3/7", exact: true })).toBeVisible();
 });
+
+test("stacked sheets: top-layer open order, Escape closes topmost only, focus returns on close", async ({ page }) => {
+	await ready(page);
+	const opener = page.locator("#open-settings");
+	await opener.focus();
+	await opener.click();
+	await expect(page.locator("#settings").getByRole("dialog")).toBeVisible();
+	// Open a second sheet (confirm) on top of settings (even if opened via property).
+	await page.evaluate(() => ((document.getElementById("confirm") as any).open = true));
+	await expect(page.locator("#confirm").getByRole("dialog")).toBeVisible();
+	// Escape closes only the topmost sheet (confirm), leaving settings open.
+	await page.keyboard.press("Escape");
+	await expect(page.locator("#confirm").getByRole("dialog")).toHaveCount(0);
+	await expect(page.locator("#settings").getByRole("dialog")).toBeVisible();
+	// Second Escape closes settings and returns focus to opener.
+	await page.keyboard.press("Escape");
+	await expect(page.locator("#settings").getByRole("dialog")).toHaveCount(0);
+	await expect(opener).toBeFocused();
+});
+
+test("icons have no nested <svg> and .btn svg renders at 16px from sharedStyles", async ({ page }) => {
+	await ready(page);
+	const nested = await page.evaluate(() => document.querySelectorAll("svg svg").length);
+	expect(nested).toBe(0);
+	const btnSvgW = await page.locator("#btn-icon svg").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+	expect(btnSvgW).toBe(16);
+});

@@ -27,7 +27,7 @@ export const chartBaseStyles = [
 		.readout b { font-weight: 600; color: var(--text-primary); }
 		.plot { position: relative; outline: none; touch-action: pan-y; }
 		.plot:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 2px; }
-		.empty { margin: 0; font-size: 13px; color: var(--text-secondary); }
+		.empty { display: block; margin: 0; padding: 0; border: 0; text-align: left; font-size: 13px; color: var(--text-secondary); }
 		@media (prefers-reduced-motion: reduce) {
 			*, *::before, *::after { transition: none !important; animation: none !important; }
 		}
@@ -100,9 +100,14 @@ export abstract class ChartBase extends LitElement {
 	/** Generated summary for the plot's aria-label (count, range, latest, best, goal). */
 	protected abstract autoSummary(): string;
 
-	/** Up/Down step size, or undefined to leave Up/Down unhandled (page scroll). The heatmap returns 7. */
+	/** Up/Down step size, or undefined to leave Up/Down unhandled (page scroll). The heatmap returns 1. */
 	protected vstep(): number | undefined {
 		return undefined;
+	}
+
+	/** Left/Right step size (default 1; the column-major heatmap returns 7 to move a week). */
+	protected hstep(): number {
+		return 1;
 	}
 
 	/** Visible readout content at `i`. Defaults to `readoutText(i)`; override to wrap values in `<b>` or add swatches. */
@@ -141,7 +146,7 @@ export abstract class ChartBase extends LitElement {
 		if (e.altKey || e.ctrlKey || e.metaKey) return;
 		// Escape at rest is not ours, so an enclosing sheet can still close.
 		if (e.key === "Escape" && this.active === null) return;
-		const next = stepIndex(this.active, e.key, this.count(), this.vstep());
+		const next = stepIndex(this.active, e.key, this.count(), this.vstep(), this.hstep());
 		if (next === undefined) return;
 		e.preventDefault();
 		if (e.key === "Escape") e.stopPropagation();

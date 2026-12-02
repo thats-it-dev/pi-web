@@ -47,11 +47,39 @@ describe.skipIf(!existsSync(dist) && !process.env.CI)("kit dist (run `npm run bu
 	});
 	it("api.json lists the core exports", () => {
 		const { exports } = JSON.parse(read("api.json"));
-		for (const name of ["sharedStyles", "toast", "trackViewport"]) expect(exports).toContain(name);
+		for (const name of ["sharedStyles", "patternStyles", "toast", "trackViewport", "setTheme", "getTheme", "watchTheme", "TkConfirm", "TkTabs", "TkTailnetOnly"]) {
+			expect(exports).toContain(name);
+		}
 	});
-	it("api.json lists the side panel API", () => {
-		const { attributes, events } = JSON.parse(read("api.json"));
-		for (const a of ["tk-shell:aside-label", "tk-shell:store-key", "tk-shell:aside-hidden", "tk-header:aside-label", "tk-header:aside-badge"]) expect(attributes).toContain(a);
-		for (const e of ["tk-panel-change", "tk-toggle-panel", "tk-show-panel", "tk-hide-panel", "tk-sheet-toggle"]) expect(events).toContain(e);
+	it("api.json lists the side panel and component API", () => {
+		const { elements, attributes, events } = JSON.parse(read("api.json"));
+		for (const el of ["tk-confirm", "tk-tabs", "tk-tailnet-only"]) expect(elements).toContain(el);
+		for (const a of [
+			"tk-shell:aside-label",
+			"tk-shell:store-key",
+			"tk-shell:aside-hidden",
+			"tk-header:aside-label",
+			"tk-header:aside-badge",
+			"tk-sheet:size",
+			"tk-bars:sort",
+			"tk-stat:href",
+			"tk-stat:hint",
+		]) {
+			expect(attributes).toContain(a);
+		}
+		for (const e of [
+			"tk-panel-change",
+			"tk-toggle-panel",
+			"tk-show-panel",
+			"tk-hide-panel",
+			"tk-sheet-toggle",
+			"tk-confirm",
+			"tk-cancel",
+			"tk-tab-change",
+			"tk-theme-change",
+			"retry",
+		]) {
+			expect(events).toContain(e);
+		}
 	});
 });

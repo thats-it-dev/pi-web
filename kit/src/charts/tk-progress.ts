@@ -13,8 +13,8 @@ import { progressFraction } from "./progress.ts";
  */
 export class TkProgress extends LitElement {
 	static properties = {
-		value: { attribute: false },
-		max: { attribute: false },
+		value: { type: Number },
+		max: { type: Number },
 		label: { type: String },
 		unit: { type: String },
 	};
@@ -34,7 +34,7 @@ export class TkProgress extends LitElement {
 		}
 		.fill {
 			position: absolute; left: 0; top: 0; bottom: 0;
-			background: var(--chart-1); border-radius: 5px; transition: width 0.15s ease;
+			background: var(--chart-1); border-radius: var(--radius); transition: width 0.15s ease;
 		}
 		.fill.done { background: var(--success); }
 		.done { font-size: 12px; color: var(--success); margin-top: 4px; }
@@ -64,7 +64,7 @@ export class TkProgress extends LitElement {
 				<span class="label">${this.label}</span>
 				<span class="nums">${compact(v)} / ${compact(m)}${this.unit ? ` ${this.unit}` : nothing}</span>
 			</div>
-			<div class="track" role="progressbar" aria-label=${this.label || "progress"} aria-valuemin="0" aria-valuemax=${m} aria-valuenow=${Math.min(v, m)}>
+			<div class="track" role="progressbar" aria-label=${this.label || "progress"} aria-valuemin="0" aria-valuemax=${m} aria-valuenow=${Math.max(0, Math.min(v, m))}>
 				<div class="fill ${reached ? "done" : ""}" style="width:${pct}%"></div>
 			</div>
 			${reached ? html`<div class="done">goal reached</div>` : nothing}
