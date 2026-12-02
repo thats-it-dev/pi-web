@@ -508,7 +508,10 @@ export function pebbleInterpreter(pathEnv: string | undefined = process.env.PATH
 		} catch {
 			return null;
 		}
-		return /^#!\s*(\S+)/.exec(head)?.[1] ?? null;
+		const line = head.split(/\r?\n/, 1)[0] ?? "";
+		const m = /^#!\s*(\S+)(?:\s+(?:-S\s+)?(\S+))?/.exec(line);
+		if (!m) return null;
+		return m[1].endsWith("/env") && m[2] ? m[2] : m[1];
 	}
 	return null;
 }

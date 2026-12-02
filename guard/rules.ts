@@ -18,8 +18,8 @@ export const REASONS = {
 	reviewWorkflow: 'Blocked: in an app, call the reviewer directly: the `subagent` tool with agent "reviewer" and a task, not inside a workflow, chain or task list. The guard scopes a direct call to the diff.',
 	reviewNothing: "Blocked: nothing changed in the app since the last review, so there is nothing to review. Go on with the next step (commit, then the skill's `pr` command).",
 	reviewBlockedSame:
-		"Blocked: the last review of this exact tree ended with the merge verdict BLOCK, and a second opinion on the same code is not a review. Send its P0 and P1 findings to the worker, run `npm run verify`, commit, then call the reviewer again: the next review covers the change and the fix together. If you are sure a finding is wrong, don't argue it with the reviewer: tell Michael which finding and why, and end your turn. The PR gate stays shut until he says.",
-	screen: `Blocked: look at the screen first. Run \`${SKILL_CLI} screenshot <dir>\` in bash (a phone-size dark picture of the app as it is now; \`--path /route\` for another screen, \`--scheme light\` for light, \`--upload <file>\` to load a file Michael's request names, so the picture shows his data and not the shipped content). The picture comes back in the result together with docs/spec.md and the pictures Michael sent: compare them and write down what differs. Missing colours, borders or fills, a shifted grid, overlapping labels, a control that is gone, a side or an order the spec states differently, mean the change is wrong even though verify is green: send it back to the worker with the picture's path, then verify and look again. When nothing differs, go on to the review (or to ship for a first version).`,
+		"Blocked: the last review of this exact tree ended with the merge verdict BLOCK, and a second opinion on the same code is not a review. Fix its P0 and P1 findings (or send them to the worker in orchestrator mode), run `npm run verify`, commit, then call the reviewer again: the next review covers the change and the fix together. If you are sure a finding is wrong, don't argue it with the reviewer: tell Michael which finding and why, and end your turn. A second BLOCK on a changed tree opens the gate so the PR body carries the open findings and Michael decides.",
+	screen: `Blocked: look at the screen first. Run \`${SKILL_CLI} screenshot <dir>\` in bash (a phone-size dark picture of the app as it is now; \`--path /route\` for another screen, \`--scheme light\` for light, \`--upload <file>\` to load a file Michael's request names, so the picture shows his data and not the shipped content). The picture comes back in the result together with docs/spec.md and the pictures Michael sent: compare them and write down what differs. Missing colours, borders or fills, a shifted grid, overlapping labels, a control that is gone, a side or an order the spec states differently, mean the change is wrong even though verify is green: fix it (or send it back to the worker with the picture's path), then verify and look again. When nothing differs, go on to the review (or to ship for a first version).`,
 	overwrite: `Blocked: this rewrites a long existing file. Every line you write costs generation time, so change it with the edit tool: oldText is the fewest unique lines that locate the change (usually 1-3), and newText repeats as few unchanged lines as possible. If you really mean to replace most of the file, send the same write again and it will go through.`,
 	discard: "Blocked: this would throw away uncommitted changes in the app. To show a test fails, write the test first and run it before the fix; never revert source to prove it red. To see an older version, use `git show <ref>:<path>`. To set work aside, commit it first.",
 	discardOrdered: "Blocked: Michael said to discard this work, so don't commit or ship it. Revert the uncommitted changes (`git stash push -m discarded` keeps a copy; `git checkout -- .` drops them), say in one line what was dropped, and end your turn.",
@@ -31,11 +31,13 @@ export const REASONS = {
 	ciRepo:
 		"Blocked: don't wait for or poll CI yourself (no sleep, gh run list, gh pr checks without --watch). Wait once, in the background: run `gh pr checks <number> --watch --fail-fast` (or `gh run watch <run-id> --exit-status`) with the bg_bash tool, tell Michael the PR link, then end your turn; a bg-bash-done message wakes you when CI finishes. On a failure read `gh run view <run-id> --log-failed`, fix, commit, push, and watch again with bg_bash.",
 	resumeExhausted:
-		"Blocked: this run ended with its tool budget exhausted (hard-blocked), and a resume inherits that context: on website 2026-11-24 the revived worker made 57 bash calls, never called the edit tool, landed nothing and reported that its edits had not landed; a fresh worker did the fix in 14 calls. Dispatch a fresh run of the same agent with the brief, the report path and the findings verbatim.",
+		"Blocked: this run ended with its tool budget exhausted (hard-blocked), and a resume inherits that context and thrashes. Dispatch a fresh run of the same agent with the brief, the report path and the findings verbatim.",
 	commitMain:
 		"Blocked: never commit on main (or master); every piece of work gets its own branch and ships as a PR. Branch first: `git switch -c <short-kebab-name>` keeps your staged and unstaged changes, then commit on it. Commits already made on main move the same way: `git switch -c <name>` takes them along, then `git branch -f main origin/main` puts main back where the remote is.",
 	stuck:
 		"Stopped: this is the third `bash` call in a few steps that does nothing (`true`), which happens when the model means to call edit or write and `bash` is what leaves it; repeating has never got out of it, so the turn ends here. Nothing was changed, and the guard did not block an edit: no edit call was made. Michael: ask for the exact change it meant to make (file, old text, new text), or start a fresh session.",
+	stuckRepeat:
+		"Stopped: this is the fourth identical tool call in a row with the same arguments; repeating the same call cannot make progress, so the turn ends here. Michael: tell the agent what to try instead, or start a fresh session.",
 	reviewRepo:
 		'Blocked: run the reviewer before opening the PR or pushing this branch. A git repo under ~/workspace gets the same review gate as an app: call the `subagent` tool (call `subagents_enable` first if it is not available) with agent "reviewer", `cwd` set to the repo, and a task that names Michael\'s request. The guard writes the diff against main and the review scope itself; don\'t write a diff. If the repo has `npm run verify`, run it green first. A review that ended without a `## Review` block or `No issues found.` doesn\'t count: call the reviewer again. Fix what you confirm, commit, list the findings you fixed and rejected in the PR body, then rerun this command.',
 };
@@ -71,6 +73,13 @@ export function noopCall(toolName: string, input: Record<string, unknown>): bool
 /** No-op calls within this many recent tool calls make a loop, the last of them being the call at hand. */
 export const NOOP_LIMIT = 3;
 export const NOOP_WINDOW = 8;
+/** Consecutive identical tool calls (same tool + normalized input) that trigger a stuck-repeat stop. */
+export const REPEAT_LIMIT = 4;
+
+/** Deterministic signature of a tool call for identical-repeat loop detection. */
+export function callSignature(toolName: string, input: Record<string, unknown>): string {
+	return `${toolName}:${createHash("sha256").update(JSON.stringify(input ?? {})).digest("hex").slice(0, 16)}`;
+}
 
 // Merging or closing a PR by the gh CLI or the REST API (a push to main in an app is the push rule's). Michael merges (SKILL.md step 7),
 // and on 2026-11-16 the orchestrator, having never read the skill, merged keeb #28 with `gh pr merge` the moment CI was green.
@@ -154,25 +163,40 @@ export function appCodePath(raw: string, cwd: string, home: string): boolean {
 
 const WRITES = /(?:^|[\s|])(?:sed\s+(?:-\S+\s+)*-[A-Za-z]*i|perl\s+(?:-\S+\s+)*-[A-Za-z]*i|tee|rm|mv|cp|truncate|git\s+apply|git\s+checkout\s+\S+\s+--|git\s+restore|npm\s+(?:i|install|uninstall|rm)|pnpm\s+(?:add|remove|i|install)|yarn\s+(?:add|remove))(?![\w-])|(?<![0-9&])>{1,2}(?!&)/;
 
+/** Shell command with heredoc bodies and quoted strings stripped, for command-verb regexes so commit messages and
+ *  heredoc prose mentioning `git push`, `npm ci`, `pr-wait`, etc. never trigger false-positive blocks. */
+export function shellCode(command: string): string {
+	return withoutHeredocBodies(command).replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+}
+
 /** A shell command that writes app code: a writing verb or a redirect in a segment that names an app code path. */
 export function writesAppCode(command: string, cwd: string, home: string): boolean {
 	const dir = workDir(command, cwd, home);
 	// A heredoc's body is text, not commands: website 2026-11-24, a ledger note quoting `Node >=18` and `package.json`
 	// read as a redirect into app code and blocked the orchestrator's own ledger append.
 	for (const seg of withoutHeredocBodies(command).split(/;|&&|\|\||\n/)) {
-		const bare = seg.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "");
+		const bare = seg.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
 		if (!WRITES.test(bare)) continue;
-		const paths = bare.split(/\s+/).filter((t) => /^(?:~|\$HOME|\/|\.{1,2}\/)|\/|\.[A-Za-z0-9]{1,6}$/.test(t) && !/^[<>|&;-]/.test(t));
+		// Check both unquoted path tokens and quoted path tokens (e.g. `rm "src/app-main.ts"`).
+		const quoted = [...seg.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)]
+			.map((m) => (m[1] ?? m[2] ?? "").trim())
+			.filter((t) => t && !/\s/.test(t) && !/^s[\/|#,].*[\/|#,]/i.test(t));
+		const tokens = [...bare.split(/\s+/), ...quoted];
+		const paths = tokens.filter((t) => /^(?:~|\$HOME|\/|\.{1,2}\/)|\/|\.[A-Za-z0-9]{1,6}$/.test(t) && !/^[<>|&;"'-]/.test(t));
 		if (paths.some((p) => appCodePath(p, dir, home))) return true;
 	}
 	return false;
 }
 
-// The directory a command runs in: its leading `cd`, else the session cwd.
+// The directory a command runs in: its `cd` target (resolved against cwd), else the session cwd.
 export function workDir(command: string, cwd: string, home: string): string {
-	const target = /^\s*cd\s+("[^"]+"|'[^']+'|\S+)/.exec(command)?.[1].replace(/^["']|["']$/g, "");
-	if (!target) return cwd;
-	return target.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
+	for (const seg of withoutHeredocBodies(command).split(/;|&&|\|\||\n/)) {
+		const target = /^\s*cd\s+("[^"]+"|'[^']+'|\S+)/.exec(seg)?.[1].replace(/^["']|["']$/g, "");
+		if (!target) continue;
+		const expanded = target.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
+		return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
+	}
+	return cwd;
 }
 
 // True when a command runs the whole e2e suite rather than one spec or a grep.
@@ -206,12 +230,14 @@ export function shellRewrite(command: string, dir: string, cwd: string, home: st
 	// Build output is nobody's to edit; a plan or brief under superpowers may be ticked with sed.
 	const SKIP = /\/(?:node_modules|dist|\.kit|test-results|docs\/superpowers|\.superpowers)\//;
 	const inside = (token: string): boolean => {
-		const t = token.replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home);
-		if (t.includes("\u0001") || /^[<>|&;=-]/.test(t) || !/\/|\.[A-Za-z0-9]{1,6}$/.test(t)) return false;
+		const unquoted = token.startsWith("\u0001") ? token.slice(1).replace(/\u0001/g, " ") : token;
+		if (/\s/.test(unquoted) || /^s[\/|#,].*[\/|#,]/i.test(unquoted)) return false;
+		const t = unquoted.replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home);
+		if (/^[<>|&;=-]/.test(t) || !/\/|\.[A-Za-z0-9]{1,6}$/.test(t)) return false;
 		const path = isAbsolute(t) ? t : join(at, t);
 		return path.startsWith(`${dir}/`) && !SKIP.test(path);
 	};
-	// Quoted text stays one token that is never a path, so a `;` or `/` in a sed script or test string means nothing here.
+	// Quoted text stays one token so `;` or `|` inside quotes never splits segments, while quoted file paths still resolve.
 	const flat = withoutHeredocBodies(command).replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g, (_, d: string | undefined, s: string | undefined) => "\u0001" + (d ?? s ?? "").replace(/[\s;&|]+/g, "\u0001"));
 	for (const seg of flat.split(/;|&&|\|\||\||\n/)) {
 		const tokens = seg.trim().split(/\s+/).filter(Boolean);
@@ -289,7 +315,7 @@ const SCREENSHOT = /thatsit-app\.ts\s+screenshot\b/;
 const SHIPS = /thatsit-app\.ts\s+ship\b/;
 
 /** The app a `screenshot` command pictures, or undefined for any other command. */
-export const screenshotDir = (command: string, cwd: string, home: string): string | undefined => (SCREENSHOT.test(command) ? appDir(command, cwd, home) : undefined);
+export const screenshotDir = (command: string, cwd: string, home: string): string | undefined => (SCREENSHOT.test(shellCode(command)) ? appDir(command, cwd, home) : undefined);
 
 /** The file a `screenshot` command loads into the app (`--upload <file>`), with `~` expanded; undefined without one. */
 export function screenshotUpload(command: string, home: string): string | undefined {
@@ -345,7 +371,13 @@ export function userPictures(branch: Iterable<unknown>, max = MAX_USER_PICTURES)
 /** The blocks that follow the picture in a screenshot result: the spec and Michael's pictures to compare it with, then
  *  the comparison the orchestrator owes before going on. The fret run of 2026-11-13 22:08 passed a board with the nut on
  *  the wrong side and no degree numbers because "looks right" was judged against nothing. */
-export function screenCompareContent(spec: string | undefined, pictures: UserPicture[], inputs: string[] = [], upload?: string): ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] {
+export function screenCompareContent(
+	spec: string | undefined,
+	pictures: UserPicture[],
+	inputs: string[] = [],
+	upload?: string,
+	opts: { specAlreadyShown?: boolean; picturesAlreadyShown?: boolean; orchestrator?: boolean } = {},
+): ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] {
 	const out: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [];
 	// A picture of the shipped content is not a look at a change that reads Michael's file: keeb 2026-11-17 (PR #31)
 	// pictured the default board, and the legend showing "9" where his Sym layer types "(" was never seen.
@@ -360,10 +392,18 @@ export function screenCompareContent(spec: string | undefined, pictures: UserPic
 		out.push({ type: "text", text: `Michael sent this picture with: "${p.text.slice(0, 300)}"` });
 		out.push({ type: "image", data: p.data, mimeType: p.mimeType });
 	}
-	const against = [spec ? "docs/spec.md" : "", pictures.length ? "Michael's pictures above (what he asked for, or what he saw broken)" : "", "Michael's request"].filter(Boolean).join(", ");
+	const against = [
+		spec ? "docs/spec.md" : opts.specAlreadyShown ? "docs/spec.md (shown above)" : "",
+		pictures.length ? "Michael's pictures above (what he asked for, or what he saw broken)" : opts.picturesAlreadyShown ? "Michael's pictures shown earlier" : "",
+		"Michael's request",
+	]
+		.filter(Boolean)
+		.join(", ");
+	const fixAction = opts.orchestrator === false ? "Fix any difference" : "A difference goes back to the worker with the picture's path";
+	const kitFixAction = opts.orchestrator === false ? "must be fixed like any other difference" : "go back to the worker like any other difference";
 	out.push({
 		type: "text",
-		text: `Compare the screen with ${against} and write down what differs before going on: elements missing or extra, order and side (left-handed layouts, nut, labels), colours by role, numbers and labels in each element. A difference goes back to the worker with the picture's path; the review waits. Only when nothing differs, go on. If the change, or Michael's picture, is in a state this screen does not show (an open dialog or menu, another route), picture that state first: the screenshot command with --click '<css selector of the control that opens it>' or --path /route; if it sits below the fold of a dialog or a long page, add --show '<css selector of the section>' to scroll it into the picture. "Not visible in this screenshot" and "below the fold" are not a pass. The kit counts too: a dialog that is not the kit sheet (its heading bar with the close button), a checkbox where a switch belongs, a row whose label is not on the left edge or whose control is not on the right, an icon or icon button drawn by hand, go back to the worker like any other difference.`,
+		text: `Compare the screen with ${against} and write down what differs before going on: elements missing or extra, order and side (left-handed layouts, nut, labels), colours by role, numbers and labels in each element. ${fixAction}; the review waits. Only when nothing differs, go on. If the change, or Michael's picture, is in a state this screen does not show (an open dialog or menu, another route), picture that state first: the screenshot command with --click '<css selector of the control that opens it>' or --path /route; if it sits below the fold of a dialog or a long page, add --show '<css selector of the section>' to scroll it into the picture. "Not visible in this screenshot" and "below the fold" are not a pass. The kit counts too: a dialog that is not the kit sheet (its heading bar with the close button), a checkbox where a switch belongs, a row whose label is not on the left edge or whose control is not on the right, an icon or icon button drawn by hand, ${kitFixAction}.`,
 	});
 	return out;
 }
@@ -400,7 +440,7 @@ const GIT = String.raw`\bgit(?:\s+-[Cc]\s+(?:[^\s"']|"[^"]*"|'[^']*')+|\s+-\S+)*
 
 // Commands that overwrite working-tree files with a committed version.
 export function discards(command: string): boolean {
-	for (const seg of command.split(/;|&&|\|\||\||\n/)) {
+	for (const seg of shellCode(command).split(/;|&&|\|\||\||\n/)) {
 		if (new RegExp(`${GIT}checkout\\b.*\\s--(\\s|$)`).test(seg)) return true;
 		if (new RegExp(`${GIT}restore\\b`).test(seg) && !(/\s(?:-S|--staged)\b/.test(seg) && !/\s(?:-W|--worktree)\b/.test(seg))) return true;
 		if (new RegExp(`${GIT}reset\\b.*\\s--hard\\b`).test(seg)) return true;
@@ -410,7 +450,7 @@ export function discards(command: string): boolean {
 
 /** The command creates or switches to a branch (`git switch`, `git checkout -b`) in a segment before its first commit. */
 function switchesBeforeCommit(command: string): boolean {
-	const segs = command.split(/;|&&|\|\||\||\n/);
+	const segs = shellCode(command).split(/;|&&|\|\||\||\n/);
 	const at = segs.findIndex((s) => new RegExp(`${GIT}commit\\b`).test(s));
 	return segs.slice(0, Math.max(at, 0)).some((s) => new RegExp(`${GIT}(?:switch\\s+(?!--)(?!(?:-\\S+\\s+)*(?:main|master)\\b)|checkout\\s+-b\\b)`).test(s));
 }
@@ -423,25 +463,28 @@ export function checkShell(command: string, env: Env): Block | undefined {
 	const repo = app ? undefined : repoOf(command, env);
 	const dir = app ?? repo;
 	if (!dir) return undefined;
-	if (app && PUSHES.test(command)) return { block: true, reason: REASONS.push };
-	if (app && INSTALLS.test(command) && workDir(command, env.cwd, env.home).startsWith(`${join(env.home, "workspace", "apps", "worktrees")}/`)) return { block: true, reason: REASONS.worktreeInstall };
+	// Match shell verbs against command text with heredoc bodies and quoted strings stripped so commit messages
+	// and doc heredocs mentioning `git push`, `npm ci`, `sleep 60`, `pr-wait`, etc. are never falsely blocked.
+	const code = shellCode(command);
+	if (app && PUSHES.test(code)) return { block: true, reason: REASONS.push };
+	if (app && INSTALLS.test(code) && workDir(command, env.cwd, env.home).startsWith(`${join(env.home, "workspace", "apps", "worktrees")}/`)) return { block: true, reason: REASONS.worktreeInstall };
 	if (env.orchestrator && writesAppCode(command, env.cwd, env.home)) return { block: true, reason: REASONS.orchestrator };
 	// CI: an app waits through the skill's pr-wait; any other repo watches once through bg_bash.
 	const ci = app ? REASONS.ci : REASONS.ciRepo;
-	if (app && /\bgh\s+(?:run\s+(?:list|watch)|pr\s+checks)\b/.test(command)) return { block: true, reason: ci };
-	if (repo && (/\bgh\s+run\s+list\b/.test(command) || (/\bgh\s+pr\s+checks\b/.test(command) && !/--watch\b/.test(command)))) return { block: true, reason: ci };
-	if (repo && /\bgh\s+(?:pr\s+checks\b[^;&|\n]*--watch|run\s+watch)\b/.test(command) && env.tool !== "bg_bash") return { block: true, reason: ci };
-	if (/\bgh\s+run\s+view\b/.test(command) && !/--log-failed\b/.test(command)) return { block: true, reason: ci };
+	if (app && /\bgh\s+(?:run\s+(?:list|watch)|pr\s+checks)\b/.test(code)) return { block: true, reason: ci };
+	if (repo && (/\bgh\s+run\s+list\b/.test(code) || (/\bgh\s+pr\s+checks\b/.test(code) && !/--watch\b/.test(code)))) return { block: true, reason: ci };
+	if (repo && /\bgh\s+(?:pr\s+checks\b[^;&|\n]*--watch|run\s+watch)\b/.test(code) && env.tool !== "bg_bash") return { block: true, reason: ci };
+	if (/\bgh\s+run\s+view\b/.test(code) && !/--log-failed\b/.test(code)) return { block: true, reason: ci };
 	// A short sleep (a server starting, a deploy propagating) is fine; CI polling used minutes.
-	const sleep = /\bsleep\s+(\d+)/.exec(command);
+	const sleep = /\bsleep\s+(\d+)/.exec(code);
 	if (sleep && Number(sleep[1]) >= 60) return { block: true, reason: ci };
 	// A rewrite that runs inside the app or repo; a scratch script in /tmp that only mentions the path is fine.
-	if (/\bpython3?\b/.test(command) && pythonRewrite(command) && !planRewrite(command)) {
+	if (/\bpython3?\b/.test(code) && pythonRewrite(command) && !planRewrite(command)) {
 		const runsIn = workDir(command, env.cwd, env.home);
 		const root = appDir("", runsIn, env.home) || repoOf("", { ...env, cwd: runsIn });
 		if (root) env.rewrote?.(root);
 	} else if (shellRewrite(command, dir, env.cwd, env.home)) env.rewrote?.(dir ?? workDir(command, env.cwd, env.home));
-	if (RUNS_E2E.test(command) && env.busy) {
+	if (RUNS_E2E.test(code) && env.busy) {
 		const worker = env.busy(dir);
 		if (worker) return { block: true, reason: workerBusy(worker) };
 	}
@@ -449,8 +492,8 @@ export function checkShell(command: string, env: Env): Block | undefined {
 	// Michael's order to throw the work away lifts the discard rule and shuts commits and shipping until the tree is clean.
 	const ordered = env.discardOrdered?.() ?? false;
 	if (discards(command) && env.dirty(dir) && !ordered) return { block: true, reason: REASONS.discard };
-	const commits = new RegExp(`${GIT}commit\\b`).test(command);
-	if (ordered && env.dirty(dir) && (commits || OPENS_PR.test(command) || PUBLISHES.test(command))) return { block: true, reason: REASONS.discardOrdered };
+	const commits = new RegExp(`${GIT}commit\\b`).test(code);
+	if (ordered && env.dirty(dir) && (commits || OPENS_PR.test(code) || PUBLISHES.test(code))) return { block: true, reason: REASONS.discardOrdered };
 	// Changes an earlier session left in the tree are not this session's to commit until Michael keeps them.
 	// Work never lands on the trunk: website 2026-11-24, a commit on main left the reviewer nothing to diff against main,
 	// and the push stayed gated with no review possible. A branch cut earlier in the same command counts.
@@ -460,9 +503,9 @@ export function checkShell(command: string, env: Env): Block | undefined {
 		if (left.length) return { block: true, reason: inheritedBlock(left) };
 	}
 	// A first version always has a screen; a PR needs the look only when it changes UI files.
-	if (env.screenSeen && (SHIPS.test(command) || (OPENS_PR.test(command) && (env.uiChanged?.(dir) ?? true))) && !env.screenSeen(dir)) return { block: true, reason: REASONS.screen };
+	if (env.screenSeen && (SHIPS.test(code) || (OPENS_PR.test(code) && (env.uiChanged?.(dir) ?? true))) && !env.screenSeen(dir)) return { block: true, reason: REASONS.screen };
 	// The review gate, at each kind's publish point: the skill's pr for an app, a push or gh pr create for any other repo.
-	const publishes = app ? OPENS_PR.test(command) : PUBLISHES.test(command);
+	const publishes = app ? OPENS_PR.test(code) : PUBLISHES.test(code);
 	if (publishes && env.reviewed && !env.reviewed(dir) && ((env.codeChanged?.(dir) ?? true) || (env.docsChanged?.(dir) ?? false))) {
 		const gap = env.reviewGap?.(dir);
 		const reason = app ? REASONS.review : REASONS.reviewRepo;
@@ -479,7 +522,7 @@ function repoOf(command: string, env: Env): string | undefined {
 }
 
 const OPENS_PR = /thatsit-app\.ts\s+(?:pr|gateway-pr)\b(?!-wait)/;
-export const opensPr = (command: string): boolean => OPENS_PR.test(command);
+export const opensPr = (command: string): boolean => OPENS_PR.test(shellCode(command));
 
 /** Appended to a scoped reviewer result (or, as a backstop, a `pr` result) when the app's UI changed and no live
  *  preview was opened this session. */
@@ -560,12 +603,13 @@ const ASYNC_RUNS = join(process.env.PI_SUBAGENTS_TEMP_ROOT?.trim() || `/tmp/pi-s
  *  `No issues found.` line. A reviewer that stops mid-review, or writes its report inside its reasoning, returns neither
  *  (keeb run 2026-11-12 22:45), and a review the orchestrator cannot act on must not open the PR gate. */
 export function reviewVerdict(text: string): boolean {
-	if (/\bNo (?:issues|defects|problems) found\b/.test(text)) return true;
+	if (/\bNo (?:issues|defects|problems) found\b/i.test(text)) return true;
 	// The label may be emphasised (`- **Merge verdict**: OK`), a finding may lead with its level (`- **P2:** ...`), the
 	// line may carry no list dash at all (`**Finding:** None.`, fret 2026-11-14 21:33), or be a heading (`## Merge
 	// verdict: OK`, `#### P1 — ...`: every one of the 35B's five scoped reviews on keeb 2026-11-16, all discarded, and
 	// the PR never opened): all read fine, and a review that counts for the reader must count for the gate.
-	return /^\s*#+\s*Review\b/m.test(text) && (/^\s*(?:#+\s*|-\s*)?(?:\*\*|__)?\s*(?:Finding|P[012]\b)\s*(?:\*\*|__)?\s*(?::|—|–|-\s)/m.test(text) || VERDICT_LINE.test(text));
+	if (VERDICT_LINE.test(text)) return true;
+	return /^\s*#+\s*(?:[\w-]+\s+){0,2}Review\b/im.test(text) && /^\s*(?:#+\s*|-\s*)?(?:\*\*|__)?\s*(?:Finding|P[012]\b)\s*(?:\*\*|__)?\s*(?::|—|–|-\s)/m.test(text);
 }
 
 /** The verdict line, with its first word captured: `Merge verdict: OK`, or `Verdict: OK with notes`, or led in by one short
@@ -579,8 +623,9 @@ const VERDICT_LINE = /^\s*(?:#+\s*|-\s*)?(?:\*\*|__)?\s*(?:[^\n:*_]{0,60}?[.!]\s
  *  and the gate, which counted any verdict, let the PR through. */
 export function reviewBlocked(text: string): boolean {
 	if (!reviewVerdict(text)) return false;
-	const verdict = VERDICT_LINE.exec(text);
-	if (verdict) return verdict[1].toUpperCase() === "BLOCK";
+	const verdicts = [...text.matchAll(new RegExp(VERDICT_LINE.source, "gm"))];
+	const verdict = verdicts.at(-1);
+	if (verdict) return /^BLOCK/i.test(verdict[1]);
 	return /^\s*(?:#+\s*|-\s*)?(?:\*\*|__)?\s*(?:Finding\s*(?:\*\*|__)?\s*(?::|—|–|-\s)\s*(?:\*\*|__)?\s*)?P[01]\b/m.test(text);
 }
 
@@ -599,15 +644,20 @@ export type RunText = (runId: string) => string | undefined;
  *  this run's reply. Never thinking, never tool results, so a verdict quoted inside a file the reviewer read does not count. */
 export function defaultRunText(runId: string, root: string = ASYNC_RUNS): string | undefined {
 	try {
-		const status = JSON.parse(readFileSync(join(root, runId, "status.json"), "utf8")) as { sessionFile?: unknown; startedAt?: unknown };
+		const status = JSON.parse(readFileSync(join(root, runId, "status.json"), "utf8")) as { sessionFile?: unknown; startedAt?: unknown; endedAt?: unknown };
 		const file = String(status.sessionFile ?? "");
 		const since = typeof status.startedAt === "number" ? status.startedAt : 0;
+		const until = typeof status.endedAt === "number" ? status.endedAt : 0;
 		const out: string[] = [];
 		for (const line of readFileSync(file, "utf8").split("\n")) {
 			if (!line.trim()) continue;
 			const e = JSON.parse(line) as Entry & { timestamp?: string };
-			if (e.type !== "message" || e.message?.role !== "assistant") continue;
-			if (since && e.timestamp && Date.parse(e.timestamp) < since) continue;
+			if (e.type !== "message" || !e.message) continue;
+			const ts = e.timestamp ? Date.parse(e.timestamp) : 0;
+			if (since && ts && ts < since) continue;
+			if (until && ts && ts > until) break;
+			if (since && out.length > 0 && e.message.role === "user") break;
+			if (e.message.role !== "assistant") continue;
 			for (const t of resultText(e.message).split("\n")) if (t.trim()) out.push(t);
 		}
 		return out.join("\n");
@@ -671,15 +721,23 @@ export function configuredAgentModel(settings: unknown, agent: string): string |
 /** A subagent runs on a model llama-swap already has loaded (`loaded`: bare ids), never on one that swaps the session's
  *  group out: the caller's model stays when loaded; else the configured one applies when loaded (the call names none);
  *  else the session's own model when loaded, else the first loaded one. Nothing loaded (or no answer): nothing pinned.
+ *  Returns the resolved model that will actually run so `[pi-guard] ran on ...` stays truthful.
  *  Keeb 2026-11-22: an Inkling session with a Flash-Next reviewer swapped models eight times in 95 minutes. */
-export function pinResidentModel(input: Record<string, unknown>, settings: unknown, loaded: string[], sessionModel: string | undefined): void {
+export function pinResidentModel(input: Record<string, unknown>, settings: unknown, loaded: string[], sessionModel: string | undefined): string | undefined {
 	const bare = (m: string) => m.replace(/^spark\//, "");
-	if (typeof input.model === "string" && loaded.includes(bare(input.model))) return;
+	if (typeof input.model === "string" && loaded.includes(bare(input.model))) return input.model;
 	delete input.model;
 	const configured = typeof input.agent === "string" ? configuredAgentModel(settings, input.agent) : undefined;
-	if (configured && loaded.includes(bare(configured))) return;
-	if (sessionModel && loaded.includes(bare(sessionModel))) input.model = sessionModel;
-	else if (loaded[0]) input.model = `spark/${loaded[0]}`;
+	if (configured && loaded.includes(bare(configured))) return configured;
+	if (sessionModel && loaded.includes(bare(sessionModel))) {
+		input.model = sessionModel;
+		return sessionModel;
+	}
+	if (loaded[0]) {
+		input.model = `spark/${loaded[0]}`;
+		return input.model as string;
+	}
+	return configured ?? sessionModel;
 }
 
 const PENDING = /\[pi-guard\] review pending (\S+) at ([0-9a-f]{7,64}) run (\S+)/g;
@@ -752,6 +810,8 @@ export const inheritedNote = (dir: string, files: string[]): string =>
 const INHERITED = /^\[pi-guard\] inherited changes (\S+): (.+)$/gm;
 /** Michael's word that the inherited changes are his to keep: keep, commit, include, yes, stay(s), mine, or a file's name. */
 const KEEPS = /\b(?:keep|commit|include|yes|stays?|mine)\b/i;
+/** Negated keep / explicit drop phrasing must not clear the inherited-changes lock. */
+const DROPS = /\b(?:don'?t|do not|never|not)\s+(?:keep|commit|include|mine)\b|\b(?:drop|discard|stash|revert|nuke|scrap|throw\s+away)\b/i;
 
 /** What Michael picked or typed in an `ask_user_question` dialog: his word as much as a typed message, and the only
  *  part of that result that is (the result text repeats the question, which names every option). */
@@ -788,11 +848,12 @@ export function inheritedChanges(branch: Iterable<unknown>, dir: string): string
 		if (e.type !== "message" || !m) continue;
 		if (m.role === "user") {
 			const text = userText(m);
-			if (files.length && (KEEPS.test(text) || files.some((f) => text.includes(f.split("/").pop() ?? f)))) files = [];
+			if (files.length && !DROPS.test(text) && (KEEPS.test(text) || files.some((f) => text.includes(f.split("/").pop() ?? f)))) files = [];
 			continue;
 		}
 		if (m.role !== "toolResult" || m.isError) continue;
-		if (files.length && KEEPS.test(dialogAnswers(m))) files = [];
+		const answers = dialogAnswers(m);
+		if (files.length && !DROPS.test(answers) && KEEPS.test(answers)) files = [];
 		for (const hit of resultText(m).matchAll(INHERITED)) if (hit[1] === dir) files = hit[2].split(", ").filter(Boolean);
 	}
 	return files;
@@ -819,11 +880,24 @@ export function discardOrder(branch: Iterable<unknown>): boolean {
 	return order;
 }
 
+function publishMatchesDir(command: string, dir?: string, home?: string): boolean {
+	if (!dir) return true;
+	const wsIdx = dir.indexOf("/workspace/");
+	const h = home ?? (wsIdx > 0 ? dir.slice(0, wsIdx) : "");
+	if (!h) return true;
+	const code = shellCode(command);
+	const app = appDir(code, "", h);
+	if (app) return app === dir;
+	const ws = workspacePath(code, "", h);
+	if (ws) return ws === dir || ws.startsWith(`${dir}/`) || dir.startsWith(`${ws}/`);
+	return true;
+}
+
 /** Every message of Michael's on the branch since the last PR was opened or pushed, verbatim, oldest first, blank-line
  *  separated; the oldest are cut when the whole runs over `max`. Why not the last message alone: on keeb 2026-11-23 the
  *  reviewer's "named behavior" rule was briefed with "ship it" as the request, named nothing, and the reviewer graded
  *  the diff against spec sentences the diff itself had added, five BLOCK passes in a row. */
-export function branchRequests(branch: Iterable<unknown>, max = 2000): string | undefined {
+export function branchRequests(branch: Iterable<unknown>, max = 2000, dir?: string, home?: string): string | undefined {
 	let texts: string[] = [];
 	const publishes = new Map<string, boolean>();
 	for (const raw of branch) {
@@ -837,7 +911,8 @@ export function branchRequests(branch: Iterable<unknown>, max = 2000): string | 
 			for (const c of m.content as { type?: string; id?: string; name?: string; arguments?: { command?: unknown } }[]) {
 				if (c.type !== "toolCall" || !c.id || (c.name !== "bash" && c.name !== "bg_bash")) continue;
 				const command = String(c.arguments?.command ?? "");
-				if (OPENS_PR.test(command) || PUBLISHES.test(command)) publishes.set(c.id, true);
+				const code = shellCode(command);
+				if ((OPENS_PR.test(code) || PUBLISHES.test(code)) && publishMatchesDir(command, dir, home)) publishes.set(c.id, true);
 			}
 		} else if (m.role === "toolResult" && !m.isError && m.toolCallId && publishes.get(m.toolCallId)) texts = [];
 	}
@@ -868,7 +943,8 @@ export function blockedRounds(branch: Iterable<unknown>, dir: string, runState: 
 			for (const c of m.content as ToolCallPart[]) {
 				if (c.type !== "toolCall" || !c.id || (c.name !== "bash" && c.name !== "bg_bash")) continue;
 				const command = String(c.arguments?.command ?? "");
-				if (OPENS_PR.test(command) || PUBLISHES.test(command)) publishes.set(c.id, true);
+				const code = shellCode(command);
+				if ((OPENS_PR.test(code) || PUBLISHES.test(code)) && publishMatchesDir(command, dir)) publishes.set(c.id, true);
 			}
 			continue;
 		}
@@ -925,12 +1001,12 @@ export function reviewGap(branch: Iterable<unknown>, dir: string, runState: RunS
 	return `${who} ${state === "missing" ? "has no run directory any more" : "failed"}: call the reviewer again.`;
 }
 
-/** The app a reviewer call is about: an apps path in the task, then a /tmp/<name>-review.diff naming an app that
- *  exists (a repo outside apps gets the same diff name, and is not an app), then the cwd. */
+/** The app a reviewer call is about: an apps path in the task, then a /tmp/<name>(-<sha>)?-review.diff naming an app
+ *  that exists (a repo outside apps gets the same diff name, and is not an app), then the cwd. */
 export function reviewApp(task: string, cwd: string, home: string, isDir: (path: string) => boolean = defaultIsDir): string | undefined {
 	const named = appDir(task, "", home);
 	if (named) return named;
-	const diff = /\/tmp\/([A-Za-z0-9._-]+)-review\.diff/.exec(task)?.[1];
+	const diff = /\/tmp\/([A-Za-z0-9._-]+?)(?:-[0-9a-f]{7,12})?-review\.diff/.exec(task)?.[1];
 	const fromDiff = diff ? join(home, "workspace", "apps", diff) : undefined;
 	return fromDiff && isDir(fromDiff) ? fromDiff : appDir("", cwd, home);
 }
@@ -950,7 +1026,21 @@ export function indirectReviewer(input: Record<string, unknown>): boolean {
 	return [workflow, chain, tasks, script].some((v) => v !== undefined && /\breviewer\b/.test(typeof v === "string" ? v : JSON.stringify(v)));
 }
 
-/** True when `npm run verify` passed in `dir` after the last edit or write to a code file there. */
+const SCRIPT_CHANGED = /\[pi-guard\] This script changed, in (\S+):\n([\s\S]*?)\nCheck that this is the change you meant and nothing else\./g;
+
+function scriptChangedFiles(text: string): { dir: string; files: string[] }[] {
+	const out: { dir: string; files: string[] }[] = [];
+	for (const m of text.matchAll(SCRIPT_CHANGED)) {
+		const files = m[2]
+			.split("\n")
+			.map((l) => /^\s*(.+?)\s+\|\s+/.exec(l)?.[1]?.trim())
+			.filter((f): f is string => Boolean(f));
+		out.push({ dir: m[1], files });
+	}
+	return out;
+}
+
+/** True when `npm run verify` passed in `dir` after the last edit, write or script rewrite to a code file there. */
 export function verifiedSinceEdit(branch: Iterable<unknown>, dir: string, cwd: string, home: string): boolean {
 	const verifies = new Set<string>();
 	let lastEdit = -1;
@@ -972,10 +1062,13 @@ export function verifiedSinceEdit(branch: Iterable<unknown>, dir: string, cwd: s
 				}
 				const command = c.arguments?.command;
 				// An app is named by its path; any other repo by the command's `cd` (or the session cwd).
-				if (c.name === "bash" && typeof command === "string" && /\bnpm\s+run\s+verify\b/.test(command) && (appDir(command, cwd, home) ?? workDir(command, cwd, home)) === dir && c.id) verifies.add(c.id);
+				if (c.name === "bash" && typeof command === "string" && /\bnpm\s+run\s+verify\b/.test(shellCode(command)) && (appDir(command, cwd, home) ?? workDir(command, cwd, home)) === dir && c.id) verifies.add(c.id);
 			}
-		} else if (m.role === "toolResult" && m.toolCallId && verifies.has(m.toolCallId) && !m.isError) {
-			lastVerify = i;
+		} else if (m.role === "toolResult" && !m.isError) {
+			if (m.toolCallId && verifies.has(m.toolCallId)) lastVerify = i;
+			for (const changed of scriptChangedFiles(resultText(m))) {
+				if (changed.dir === dir && (changed.files.length === 0 || changed.files.some((f) => !reviewFree(f)))) lastEdit = i;
+			}
 		}
 	}
 	return lastVerify > lastEdit;
@@ -1043,7 +1136,8 @@ export function defaultRunDir(runId: string, home: string, root: string = ASYNC_
 		for (const text of texts) {
 			for (const m of text.matchAll(/\/workspace\/apps\/([A-Za-z0-9._-]+)(?=\/|\s|$)/g)) {
 				if (m[1] === "worktrees") return WORKTREE;
-				if (!main && text.slice(0, m.index).endsWith(home)) main = join(apps, m[1]);
+				const prefix = text.slice(0, m.index);
+				if (!main && (prefix.endsWith(home) || /(?:^|[\s="'(])(?:~|\$HOME|\$\{HOME\})$/.test(prefix))) main = join(apps, m[1]);
 			}
 		}
 		return main;
@@ -1227,8 +1321,8 @@ const KIT_PICKS: [string, RegExp][] = [
 	["start/a-component", /kit\.thatsit\.app\/lit\.js|\bLitElement\b|customElements\.define/],
 	["layout", /<tk-shell\b|<tk-header\b|data-shell|slot="(?:nav|aside)"/],
 	["buttons", new RegExp(`\\.btn\\b|class="btn\\b|${ICONISH.source}`, "i")],
-	["forms", /<label\b|<input\b|<select\b|<textarea\b|class="form\b|\.form\b|\bswitch\b|aria-checked|<dialog\b|tk-sheet|\bsettings\b|\bconfirm/i],
-	["forms/pattern-css", /<label\b|<input\b|<select\b|<textarea\b|class="form\b|\.form\b|\bswitch\b|aria-checked|<dialog\b|tk-sheet|\bsettings\b|\bconfirm/i],
+	["forms", /<label\b|<input\b|<select\b|<textarea\b|class="form\b|\.form\b|\bswitch\b|aria-checked|<dialog\b|tk-sheet/i],
+	["forms/pattern-css", /<label\b|<input\b|<select\b|<textarea\b|class="form\b|\.form\b|\bswitch\b|aria-checked|<dialog\b|tk-sheet/i],
 	["feedback/toasts", /\btoast\(|tk-toasts/],
 	["feedback/status", /class="status|\.status\b|class="dot\b|\.dot\b/],
 	["feedback/notices", /class="notice|\.notice\b/],
@@ -1238,7 +1332,7 @@ const KIT_PICKS: [string, RegExp][] = [
 	["overlays/confirm", /<dialog\b|tk-sheet|\bsettings\b|\bmodal\b|\bconfirm/i],
 	["lists", /class="rows?\b|\.rows?\b|<ul\b|<li\b|class="card\b|\.card\b|\.kv\b/],
 	["lists/cards", /class="rows?\b|\.rows?\b|<ul\b|<li\b|class="card\b|\.card\b|\.kv\b/],
-	["data", /\bd3\b|<canvas\b|tk-(?:stats?|sparkline|timeseries|bars|heatmap)\b|\bcharts?\b|<svg\b[\s\S]*<(?:polyline|rect|line|circle)\b/i],
+	["data", /\bd3\b|<canvas\b|tk-(?:stats?|sparkline|timeseries|bars|heatmap)\b|<svg\b[\s\S]*<(?:polyline|rect|line|circle)\b/i],
 	["icons", ICONISH],
 ];
 
@@ -1355,7 +1449,7 @@ const CI_WAIT = /thatsit-app\.ts\s+(?:pr-wait|gateway-pr-wait|ship)\b/;
 
 export function checkToolCall(toolName: string, input: Record<string, unknown>, env: Env): Block | undefined {
 	const { shell, python } = codeOf(toolName, input);
-	const command = toolName === "bash" ? String(input.command ?? "") : "";
+	const command = toolName === "bash" ? shellCode(String(input.command ?? "")) : "";
 	// pr and gateway-pr return in seconds, so a timeout means the model thinks it waits. The shell rules (the review
 	// gate above all) come first, and the timeout rides along, so one blocked call says everything the next one needs.
 	const prTimeout = toolName === "bash" && typeof input.timeout === "number" && PR_OPEN.test(command);
@@ -1392,7 +1486,7 @@ function checkOverwrite(raw: string, env: Env): Block | undefined {
 
 // --- stalled turns ---
 
-type Msg = { role: string; stopReason?: string; content?: unknown; customType?: string; toolName?: string; details?: unknown };
+type Msg = { role: string; stopReason?: string; content?: unknown; customType?: string; toolName?: string; details?: unknown; isError?: boolean };
 
 export const NUDGE_TYPE = "pi-guard-nudge";
 export const MAX_NUDGES = 2;
@@ -1409,7 +1503,7 @@ const textOf = (m: Msg) => (typeof m.content === "string" ? m.content : parts(m)
 export function waitingOnBgJob(run: Msg[]): boolean {
 	const open = new Set<string>();
 	for (const m of run) {
-		if (m.role === "toolResult" && m.toolName === "bg_bash") {
+		if (m.role === "toolResult" && m.toolName === "bg_bash" && !m.isError) {
 			const d = m.details as { id?: unknown } | undefined;
 			const id = /started job (bg-\d+)/.exec(textOf(m))?.[1] ?? (typeof d?.id === "string" ? d.id : undefined);
 			if (id) open.add(id);
@@ -1427,7 +1521,7 @@ export function waitingOnBgJob(run: Msg[]): boolean {
 export function waitingOnAsyncRun(run: Msg[]): boolean {
 	const open = new Set<string>();
 	for (const m of run) {
-		if (m.role === "toolResult" && m.toolName === "subagent") {
+		if (m.role === "toolResult" && m.toolName === "subagent" && !m.isError) {
 			const text = textOf(m);
 			const d = m.details as { asyncId?: unknown } | undefined;
 			const id = /Async: \S+ \[([0-9a-f-]{36})\]/.exec(text)?.[1] ?? /Revived run: ([0-9a-f-]{36})/.exec(text)?.[1] ?? (typeof d?.asyncId === "string" ? d.asyncId : undefined);
@@ -1481,8 +1575,15 @@ export function shouldNudge(messages: Msg[]): boolean {
 	if (run.filter((m) => m.role === "custom" && m.customType === NUDGE_TYPE).length >= MAX_NUDGES) return false;
 	// Once sent back to tidy the to-do list, a short "list updated" reply is the expected answer.
 	if (run.some((m) => m.role === "custom" && m.customType === TODO_NUDGE_TYPE)) return false;
+	// After a bg-bash-done turn (e.g. CI green) with no further code edits, a concise todo-closeout reply is expected.
+	const lastBgDone = run.findLastIndex((m) => m.role === "custom" && m.customType === "bg-bash-done");
+	if (lastBgDone >= 0 && run.at(-2)?.toolName === "todo") {
+		const editedAfter = run.slice(lastBgDone + 1).some((m) => m.role === "assistant" && parts(m).some((p) => p.type === "toolCall" && (p.name === "edit" || p.name === "write")));
+		if (!editedAfter) return false;
+	}
 	const text = textOf(last).trim();
-	return text.length < SHORT_REPLY && !asksUser(text);
+	const body = text.replace(/\n+\s*(?:\*\*)?TL;DR:?(?:\*\*)?.*$/i, "").trim();
+	return body.length < SHORT_REPLY && !asksUser(text);
 }
 
 // --- open to-dos at the end of a run ---
@@ -1534,23 +1635,38 @@ type Call = { type: string; name?: string; arguments?: Record<string, unknown> }
 
 // Apps this prompt's run edited or wrote with no pr/ship/gateway-pr after the last such edit, that still have work
 // to publish (needsPr: uncommitted changes, unpushed commits, or a branch never pushed).
-export function appsNeedingPr(messages: Msg[], home: string, needsPr: (dir: string) => boolean): string[] {
+export function appsNeedingPr(messages: Msg[], home: string, needsPr: (dir: string) => boolean, cwd = ""): string[] {
 	let start = messages.length;
 	while (start > 0 && messages[start - 1].role !== "user") start--;
 	const lastEdit = new Map<string, number>();
-	let lastPush = -1;
+	const lastPush = new Map<string, number>();
+	let lastGlobalPush = -1;
 	messages.slice(start).forEach((m, i) => {
-		if (m.role !== "assistant") return;
-		for (const c of parts(m) as Call[]) {
-			if (c.type !== "toolCall") continue;
-			if ((c.name === "edit" || c.name === "write") && typeof c.arguments?.path === "string") {
-				const dir = appDir(c.arguments.path, "", home);
+		if (m.role === "assistant") {
+			for (const c of parts(m) as Call[]) {
+				if (c.type !== "toolCall") continue;
+				if ((c.name === "edit" || c.name === "write") && typeof c.arguments?.path === "string") {
+					const dir = appDir(c.arguments.path, cwd, home);
+					if (dir) lastEdit.set(dir, i);
+				}
+				const command = String(c.arguments?.command ?? "");
+				if ((c.name === "bash" || c.name === "bg_bash") && SKILL_PUSH.test(shellCode(command))) {
+					const target = appDir(shellCode(command), cwd, home);
+					if (target) lastPush.set(target, i);
+					else lastGlobalPush = i;
+				}
+			}
+		} else if (m.role === "toolResult" && !m.isError) {
+			for (const changed of scriptChangedFiles(textOf(m))) {
+				const dir = appDir("", changed.dir, home);
 				if (dir) lastEdit.set(dir, i);
 			}
-			if ((c.name === "bash" || c.name === "bg_bash") && SKILL_PUSH.test(String(c.arguments?.command ?? ""))) lastPush = i;
 		}
 	});
-	return [...lastEdit].filter(([, i]) => i > lastPush).map(([dir]) => dir).filter(needsPr);
+	return [...lastEdit]
+		.filter(([dir, i]) => i > Math.max(lastGlobalPush, lastPush.get(dir) ?? -1))
+		.map(([dir]) => dir)
+		.filter(needsPr);
 }
 
 /** The same for any other git repo under ~/workspace: edited or written this run, with no `git push` or `gh pr create`
@@ -1561,19 +1677,26 @@ export function reposNeedingPr(messages: Msg[], cwd: string, home: string, repoR
 	const lastEdit = new Map<string, number>();
 	const lastPush = new Map<string, number>();
 	messages.slice(start).forEach((m, i) => {
-		if (m.role !== "assistant") return;
-		for (const c of parts(m) as Call[]) {
-			if (c.type !== "toolCall") continue;
-			if ((c.name === "edit" || c.name === "write") && typeof c.arguments?.path === "string") {
-				const at = workspacePath(c.arguments.path, cwd, home);
+		if (m.role === "assistant") {
+			for (const c of parts(m) as Call[]) {
+				if (c.type !== "toolCall") continue;
+				if ((c.name === "edit" || c.name === "write") && typeof c.arguments?.path === "string") {
+					const at = workspacePath(c.arguments.path, cwd, home);
+					const dir = at ? repoRoot(at) : undefined;
+					if (dir) lastEdit.set(dir, i);
+				}
+				const command = String(c.arguments?.command ?? "");
+				if ((c.name === "bash" || c.name === "bg_bash") && PUBLISHES.test(shellCode(command))) {
+					const at = workspacePath(command, cwd, home);
+					const dir = at ? repoRoot(at) : undefined;
+					if (dir) lastPush.set(dir, i);
+				}
+			}
+		} else if (m.role === "toolResult" && !m.isError) {
+			for (const changed of scriptChangedFiles(textOf(m))) {
+				const at = workspacePath(changed.dir, "", home);
 				const dir = at ? repoRoot(at) : undefined;
 				if (dir) lastEdit.set(dir, i);
-			}
-			const command = String(c.arguments?.command ?? "");
-			if ((c.name === "bash" || c.name === "bg_bash") && PUBLISHES.test(command)) {
-				const at = workspacePath(command, cwd, home);
-				const dir = at ? repoRoot(at) : undefined;
-				if (dir) lastPush.set(dir, i);
 			}
 		}
 	});
@@ -1735,7 +1858,7 @@ export function noteWithdrawn(input: Record<string, unknown>, branch: Iterable<u
 // prefills, 18 of 55 orchestrator minutes); the server log shows the miss, not its cause. Hashes of the system prompt
 // and of each message say whether the request changed before its last message, and where. ---
 
-export type PromptDigest = { model?: string; sys: string; msgs: string[]; chars: number; tools: number };
+export type PromptDigest = { model?: string; sys: string; msgs: string[]; chars: number; tools: number; toolsHash: string; toolsChars: number };
 
 /** Hashes of a provider payload: the system text (any `system`/`instructions` field and system-role messages) and each
  *  other message in order; undefined when the payload carries no message list. `tools` is the tool-definition count
@@ -1748,5 +1871,14 @@ export function promptDigest(payload: unknown): PromptDigest | undefined {
 	const role = (m: unknown) => (m && typeof m === "object" ? (m as { role?: unknown }).role : undefined);
 	const h = (v: unknown) => createHash("sha256").update(JSON.stringify(v) ?? "").digest("hex").slice(0, 10);
 	const system = [p.system, p.instructions, ...list.filter((m) => role(m) === "system")].filter((v) => v !== undefined);
-	return { model: typeof p.model === "string" ? p.model : undefined, sys: h(system), msgs: list.filter((m) => role(m) !== "system").map(h), chars: JSON.stringify(payload).length, tools: Array.isArray(p.tools) ? p.tools.length : 0 };
+	const toolsJson = Array.isArray(p.tools) ? JSON.stringify(p.tools) : "";
+	return {
+		model: typeof p.model === "string" ? p.model : undefined,
+		sys: h(system),
+		msgs: list.filter((m) => role(m) !== "system").map(h),
+		chars: JSON.stringify(payload).length,
+		tools: Array.isArray(p.tools) ? p.tools.length : 0,
+		toolsHash: createHash("sha256").update(toolsJson).digest("hex").slice(0, 10),
+		toolsChars: toolsJson.length,
+	};
 }

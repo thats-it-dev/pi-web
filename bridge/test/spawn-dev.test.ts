@@ -100,4 +100,8 @@ test("pebbleInterpreter reads the shebang of the first pebble on PATH; null with
 	mkdirSync(plain);
 	writeFileSync(join(plain, "pebble"), "not a script\n");
 	assert.equal(pebbleInterpreter(plain), null);
+	const envDir = join(app, "bin5");
+	mkdirSync(envDir);
+	writeFileSync(join(envDir, "pebble"), "#!/usr/bin/env python3\nprint('hi')\n");
+	assert.equal(pebbleInterpreter(envDir), "python3");
 });

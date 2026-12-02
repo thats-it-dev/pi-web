@@ -72,7 +72,7 @@ test("benignCommand: read-only shell commands only", () => {
 	for (const ok of ["ls -la", "cat src/a.ts | head -20", "git status && git diff", "grep -rn foo . | wc -l", "rg TODO src", "git log --oneline -5", "git branch --show-current", "pwd; ls", "find . -name '*.ts'"]) {
 		assert.equal(benignCommand(ok), true, ok);
 	}
-	for (const bad of ["rm -rf build", "npm install", "git push", "git branch -D main", "git checkout .", "ls > out.txt", "cat a; rm b", "echo $(whoami)", "sudo ls", "sed -i 's/a/b/' file", "find . -delete", "find . -exec rm {} \\;", "ls | xargs rm", "curl https://x", "", "   "]) {
+	for (const bad of ["rm -rf build", "npm install", "git push", "git branch -D main", "git checkout .", "ls > out.txt", "cat a; rm b", "echo $(whoami)", "sudo ls", "sed -i 's/a/b/' file", "find . -delete", "find . -exec rm {} \\;", "find . -fprint /tmp/out", "find . -okdir rm {} \\;", "ls | xargs rm", "curl https://x", "", "   "]) {
 		assert.equal(benignCommand(bad), false, bad);
 	}
 });
@@ -83,10 +83,11 @@ test("auto: a background subagent's permission ask is answered after the parent'
 	const forwarded = { method: "select" as const, title: "Permission Required (Subagent)\nsubagent : reviewer · session 01a1\ntool     : grep", options: ["Yes", "Yes, for this session", "No", "No, with a reason"] };
 	const idle = { mode: "auto" as const, running: false, cwd: CWD, tool: null };
 	assert.deepEqual(autoAnswer(forwarded, idle), { value: "Yes" });
+	assert.deepEqual(autoAnswer({ method: "confirm", title: "Permission Required (Subagent)" }, idle), { confirmed: true });
+	assert.equal(autoAnswer({ method: "input", title: "Permission Required (Subagent)" }, idle), null);
 	// Only auto: semi can't judge a subagent's call it never saw, manual answers nothing.
 	assert.equal(autoAnswer(forwarded, { ...idle, mode: "semi" }), null);
 	assert.equal(autoAnswer(forwarded, { ...idle, mode: "manual" }), null);
 	// The parent's own ask, or any other dialog outside a turn, still goes to the person.
 	assert.equal(autoAnswer({ ...forwarded, title: "Permission Required\ntool : grep" }, idle), null);
-	assert.equal(autoAnswer({ method: "confirm", title: "Permission Required (Subagent)" }, idle), null);
 });

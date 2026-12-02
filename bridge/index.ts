@@ -70,58 +70,56 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 	// Lazy: loading the extension must not touch tailscale or the filesystem.
 	let manager: PreviewManager | undefined = opts.preview;
 	let lastCtx: CtxLike | undefined;
-	// Registered before the PI_WEB check: the hub's own headless children need the tool too.
-	pi.registerTool({
-		name: "show_image",
-		label: "Show image",
-		description:
-			"Display an image file from the working directory in the conversation (PNG, JPEG, GIF or WebP, up to 2 MB; downscale larger files first). Use it for screenshots and generated images; it is displayed in the conversation and you also see it unless see is false.",
-		parameters: Type.Object({
-			path: Type.String({ description: "Path to the image file, absolute or relative to the working directory" }),
-			caption: Type.Optional(Type.String({ description: "Short caption shown with the image" })),
-			see: Type.Optional(Type.Boolean({ description: "default true; false keeps the image out of your context" })),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return showImage(params as ShowImageParams, ctx.cwd);
-		},
-	});
-	registerSearchTool(pi, { env });
-	pi.registerTool({
-		name: "preview",
-		label: "Preview",
-		description:
-			"Show Michael a live, clickable preview in pi-web's Preview panel (and in his phone's browser). Call it with cwd after the first visual change to an app and before any PR, then ask Michael to look (one line ending in a question) and end your turn; the page live-reloads as you edit. Call it with dir or file for an HTML mockup or prototype (no arguments returns a scratch folder to write the mockup in). Call it with emulator to show the running Pebble emulator; that opens by itself after the first emulator install of a session. Tailnet only; one preview per session; it stays up while the session is open in pi-web and comes back when the session resumes.",
-		parameters: Type.Object({
-			cwd: Type.Optional(Type.String({ description: "A Vite app checkout (has a dev script): start its dev server and show it" })),
-			dir: Type.Optional(Type.String({ description: "A folder of static files (an HTML mockup or prototype): serve it and show it" })),
-			file: Type.Optional(Type.String({ description: "One HTML file: serve its folder and open that file" })),
-			emulator: Type.Optional(Type.String({ description: "A Pebble platform with a running emulator (emery, gabbro): show its live screen and buttons" })),
-			stop: Type.Optional(Type.Boolean({ description: "Stop this session's preview server" })),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			if (env.PI_SUBAGENT_CHILD) {
-				return {
-					isError: true,
-					content: [{ type: "text", text: "preview is not available in a subagent worker: ask the orchestrator to open the preview." }],
-				};
-			}
-			lastCtx = ctx;
-			manager ??= new PreviewManager(defaultDeps(homedir()));
-			const result = await manager.run(params, ctx.cwd, ctx.sessionManager.getSessionId());
-			ctx.ui.setStatus(STATUS_KEY, manager.statusText());
-			const details = (result as { details?: { url?: unknown; stopped?: unknown } }).details;
-			if (details?.stopped) pi.appendEntry(PREVIEW_ENTRY, { stopped: true });
-			else if (typeof details?.url === "string") {
-				// An emulator opened by hand counts as opened for the hook too: after a stop, installs leave the panel alone.
-				if (typeof params.emulator === "string" && !autoOpened.has(params.emulator)) {
-					autoOpened.add(params.emulator);
-					pi.appendEntry(EMULATOR_AUTO_ENTRY, { platform: params.emulator });
+	// Subagent children (worker, reviewer, scout) never drive the web UI, search past sessions, or open live previews;
+	// skipping tool registration keeps ~500+ tokens of unused tool schemas out of every child's static prefix.
+	if (!env.PI_SUBAGENT_CHILD) {
+		// Registered before the PI_WEB check: the hub's own headless children need the tool too.
+		pi.registerTool({
+			name: "show_image",
+			label: "Show image",
+			description:
+				"Display an image file from the working directory in the conversation (PNG, JPEG, GIF or WebP, up to 2 MB; downscale larger files first). Use it for screenshots and generated images; it is displayed in the conversation and you also see it unless see is false.",
+			parameters: Type.Object({
+				path: Type.String({ description: "Path to the image file, absolute or relative to the working directory" }),
+				caption: Type.Optional(Type.String({ description: "Short caption shown with the image" })),
+				see: Type.Optional(Type.Boolean({ description: "default true; false keeps the image out of your context" })),
+			}),
+			async execute(_id, params, _signal, _onUpdate, ctx) {
+				return showImage(params as ShowImageParams, ctx.cwd);
+			},
+		});
+		registerSearchTool(pi, { env });
+		pi.registerTool({
+			name: "preview",
+			label: "Preview",
+			description:
+				"Show Michael a live, clickable preview in pi-web's Preview panel (and in his phone's browser). Call it with cwd after the first visual change to an app and before any PR, then ask Michael to look (one line ending in a question) and end your turn; the page live-reloads as you edit. Call it with dir or file for an HTML mockup or prototype (no arguments returns a scratch folder to write the mockup in). Call it with emulator to show the running Pebble emulator; that opens by itself after the first emulator install of a session. Tailnet only; one preview per session; it stays up while the session is open in pi-web and comes back when the session resumes.",
+			parameters: Type.Object({
+				cwd: Type.Optional(Type.String({ description: "A Vite app checkout (has a dev script): start its dev server and show it" })),
+				dir: Type.Optional(Type.String({ description: "A folder of static files (an HTML mockup or prototype): serve it and show it" })),
+				file: Type.Optional(Type.String({ description: "One HTML file: serve its folder and open that file" })),
+				emulator: Type.Optional(Type.String({ description: "A Pebble platform with a running emulator (emery, gabbro): show its live screen and buttons" })),
+				stop: Type.Optional(Type.Boolean({ description: "Stop this session's preview server" })),
+			}),
+			async execute(_id, params, _signal, _onUpdate, ctx) {
+				lastCtx = ctx;
+				manager ??= new PreviewManager(defaultDeps(homedir()));
+				const result = await manager.run(params, ctx.cwd, ctx.sessionManager.getSessionId());
+				ctx.ui.setStatus(STATUS_KEY, manager.statusText());
+				const details = (result as { details?: { url?: unknown; stopped?: unknown } }).details;
+				if (details?.stopped) pi.appendEntry(PREVIEW_ENTRY, { stopped: true });
+				else if (typeof details?.url === "string") {
+					// An emulator opened by hand counts as opened for the hook too: after a stop, installs leave the panel alone.
+					if (typeof params.emulator === "string" && !autoOpened.has(params.emulator)) {
+						autoOpened.add(params.emulator);
+						pi.appendEntry(EMULATOR_AUTO_ENTRY, { platform: params.emulator });
+					}
+					pi.appendEntry(PREVIEW_ENTRY, { params, at: now() });
 				}
-				pi.appendEntry(PREVIEW_ENTRY, { params, at: now() });
-			}
-			return result;
-		},
-	});
+				return result;
+			},
+		});
+	}
 	// A resumed session reopens the preview it had: the hub starts a fresh pi for it, and the old one's server is gone.
 	pi.on("session_start", (_event, ctx) => {
 		if (env.PI_SUBAGENT_CHILD) return;

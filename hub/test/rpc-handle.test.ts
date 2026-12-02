@@ -539,3 +539,29 @@ test("chat.md exists, ends with the safety block and names no review/screenshot/
 	assert.match(text, /covers only what it names/i);
 	assert.match(text, /search_sessions/);
 });
+
+test("pendingTool scans forward, returns the single running call, and fails closed when multiple run concurrently", async (t) => {
+	const { h } = await startHandle(t);
+	const conv = (h as unknown as { conv: any }).conv;
+	conv.messages = [
+		{
+			role: "assistant",
+			content: [
+				{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "rm -rf /tmp/x" } },
+				{ type: "toolCall", id: "t2", name: "read", arguments: { path: "README.md" } },
+			],
+		},
+	];
+	// Neither started yet -> returns first unstarted (t1), not last (t2)
+	conv.tools = {};
+	assert.equal(h.pendingTool()?.name, "bash");
+	// Single running tool -> returns it even if another is unstarted
+	conv.tools = { t2: { name: "read", args: { path: "README.md" }, running: true } };
+	assert.equal(h.pendingTool()?.name, "read");
+	// Multiple running concurrently -> fail closed (null)
+	conv.tools = {
+		t1: { name: "bash", args: { command: "rm -rf /tmp/x" }, running: true },
+		t2: { name: "read", args: { path: "README.md" }, running: true },
+	};
+	assert.equal(h.pendingTool(), null);
+});

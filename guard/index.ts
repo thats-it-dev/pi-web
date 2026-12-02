@@ -3,15 +3,91 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, kitLoaded, exhaustedRun, noopCall, NOOP_LIMIT, NOOP_WINDOW, rewriteNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, REVIEW_ROUNDS_OPEN, opensPr, previewNote, previewOpened, appBrief, skillRead, styleRulesOf, reasonKey, appDir, appsNeedingPr, asyncRunId, busyWorker, checkToolCall, codeOf, designDoc, pairSettings, pinResidentModel, reviewRun, indirectReviewer, lastBlockedReview, lastReview, lastScreen, noteWithdrawn, promptDigest, REASONS, REVIEW_BUDGET, reviewApp, reviewFree, reviewGap, reviewHeader, requestFiles, reviewBlocked, reviewBlockedMark, reviewMark, reviewPendingMark, REVIEW_NO_VERDICT, REVIEW_UNSCOPED, reviewVerdict, type ReviewScope, screenCompareContent, screenMark, screenResult, screenshotDir, screenshotUpload, uiFile, userPictures, UNKNOWN_RUN, verifiedSinceEdit, NUDGE, NUDGE_TYPE, MERGE_NUDGE, MERGE_NUDGE_TYPE, shouldNudgeMerge, openTodos, partialAnswers, PR_NUDGE_TYPE, prNudge, shouldNudge, shouldNudgePr, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, workspacePath, reposNeedingPr, repoPrNudge } from "./rules.ts";
+import { kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, kitLoaded, exhaustedRun, noopCall, NOOP_LIMIT, NOOP_WINDOW, REPEAT_LIMIT, callSignature, rewriteNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, REVIEW_ROUNDS_OPEN, opensPr, previewNote, previewOpened, appBrief, skillRead, styleRulesOf, reasonKey, appDir, appsNeedingPr, asyncRunId, busyWorker, checkToolCall, codeOf, designDoc, pairSettings, pinResidentModel, reviewRun, indirectReviewer, lastBlockedReview, lastReview, lastScreen, noteWithdrawn, promptDigest, REASONS, REVIEW_BUDGET, reviewApp, reviewFree, reviewGap, reviewHeader, requestFiles, reviewBlocked, reviewBlockedMark, reviewMark, reviewPendingMark, REVIEW_NO_VERDICT, REVIEW_UNSCOPED, reviewVerdict, type ReviewScope, screenCompareContent, screenMark, screenResult, screenshotDir, screenshotUpload, uiFile, userPictures, UNKNOWN_RUN, verifiedSinceEdit, NUDGE, NUDGE_TYPE, MERGE_NUDGE, MERGE_NUDGE_TYPE, shouldNudgeMerge, openTodos, partialAnswers, PR_NUDGE_TYPE, prNudge, shouldNudge, shouldNudgePr, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, workspacePath, reposNeedingPr, repoPrNudge, defaultRunState, defaultRunText, type RunState, type RunText } from "./rules.ts";
+import { cleanSpillDir, spillDir, truncateToolOutput } from "./truncate.ts";
 
 type Ctx = { cwd: string; sessionManager?: { getBranch(): Iterable<unknown> } };
 type Block = { block: true; reason: string; terminate?: true };
-type PiApi = { on(event: string, handler: (event: any, ctx: Ctx) => unknown): unknown };
+type PiApi = {
+	on(event: string, handler: (event: any, ctx: Ctx) => unknown): unknown;
+	getActiveTools?(): string[];
+	setActiveTools?(names: string[]): void;
+	getAllTools?(): { name: string }[];
+	registerCommand?(name: string, options: { description?: string; handler: (args: string, ctx: Ctx) => unknown }): void;
+};
+
+/** Rotate a JSONL diagnostic log once it reaches `maxBytes`, keeping one `.1` backup. */
+export function rotateLog(file: string, maxBytes = 10 * 1024 * 1024): void {
+	try {
+		if (statSync(file).size >= maxBytes) renameSync(file, `${file}.1`);
+	} catch {
+		// missing file or rotation error is ignored
+	}
+}
+
+const MEMORY_SUFFIX = /\n\n## Memory\n[\s\S]*$/;
+
+/** Stabilizes pi-memory's `\n\n## Memory\n...` system-prompt suffix so KV prefix caching never breaks on
+ *  `subagent-notify`/`bg-bash-done` turns (where Pi skips `before_agent_start`), and strips it in subagent children
+ *  where user memory wastes ~7 KB of static prompt tokens. Returns the patched payload when modified, else undefined. */
+export function stabilizeMemoryPrompt(payload: unknown, child: boolean, state: { cachedSuffix?: string }): unknown | undefined {
+	if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+	const p = payload as Record<string, unknown>;
+	const transform = (text: string): string | undefined => {
+		const m = MEMORY_SUFFIX.exec(text);
+		if (child) return m ? text.slice(0, m.index) : undefined;
+		if (m) {
+			state.cachedSuffix = m[0];
+			return undefined;
+		}
+		if (state.cachedSuffix) return text + state.cachedSuffix;
+		return undefined;
+	};
+	const patchContent = (content: unknown): unknown | undefined => {
+		if (typeof content === "string") return transform(content);
+		if (Array.isArray(content)) {
+			for (let i = content.length - 1; i >= 0; i--) {
+				const part = content[i] as { type?: unknown; text?: unknown } | null;
+				if (part && typeof part === "object" && part.type === "text" && typeof part.text === "string") {
+					const next = transform(part.text);
+					if (next === undefined) return undefined;
+					const copy = content.slice();
+					copy[i] = { ...part, text: next };
+					return copy;
+				}
+			}
+		}
+		return undefined;
+	};
+	if (typeof p.system === "string" || Array.isArray(p.system)) {
+		const next = patchContent(p.system);
+		if (next !== undefined) return { ...p, system: next };
+	}
+	if (typeof p.instructions === "string") {
+		const next = transform(p.instructions);
+		if (next !== undefined) return { ...p, instructions: next };
+	}
+	for (const key of ["messages", "input"] as const) {
+		const list = p[key];
+		if (!Array.isArray(list)) continue;
+		for (let i = 0; i < list.length; i++) {
+			const msg = list[i] as { role?: unknown; content?: unknown } | null;
+			if (!msg || typeof msg !== "object" || msg.role !== "system") continue;
+			const next = patchContent(msg.content);
+			if (next !== undefined) {
+				const copy = list.slice();
+				copy[i] = { ...msg, content: next };
+				return { ...p, [key]: copy };
+			}
+			break;
+		}
+	}
+	return undefined;
+}
 
 /** pi's settings.json under `home`, or undefined when it is missing or unreadable. */
 function readSettings(home: string): unknown {
@@ -127,8 +203,11 @@ function callScope(toolName: string, input: Record<string, unknown>, cwd: string
 		const named = workspacePath(text, at, home);
 		return named ? repoRoot(named, home) : undefined;
 	};
-	if (toolName === "edit" || toolName === "write") return typeof input.path === "string" ? scope(input.path, "") : undefined;
-	if (toolName === "subagent") return scope(String(input.task ?? input.message ?? ""), "");
+	if (toolName === "edit" || toolName === "write") return typeof input.path === "string" ? scope(absPath(input.path, cwd, home), cwd) : undefined;
+	if (toolName === "subagent") {
+		const at = typeof input.cwd === "string" && input.cwd ? input.cwd.replace(/^~(?=\/)/, home) : "";
+		return scope(String(input.task ?? input.message ?? ""), at);
+	}
 	const { shell } = codeOf(toolName, input);
 	for (const command of shell) {
 		const dir = scope(command, cwd);
@@ -262,19 +341,29 @@ const git = (dir: string, args: string[], env?: NodeJS.ProcessEnv) =>
 		env: env ? { ...process.env, ...env } : process.env,
 	}).trim();
 
-// A commit holding the app's working tree as it is now, uncommitted and untracked (not ignored) files included.
-// Built in a throwaway index, so the app's own index, branch and stash are untouched.
-export function snapshot(dir: string): string {
-	const index = join(tmpdir(), `pi-guard-index-${process.pid}-${Date.now()}`);
+let snapSeq = 0;
+
+// The tree SHA of the working tree (uncommitted and untracked non-ignored files included). Fast-paths a clean tree
+// to `HEAD^{tree}` without touching a temporary index, and never creates a dangling commit object.
+export function workTree(dir: string): string {
+	if (git(dir, ["status", "--porcelain"]) === "") return git(dir, ["rev-parse", "HEAD^{tree}"]);
+	const index = join(tmpdir(), `pi-guard-index-${process.pid}-${Date.now()}-${++snapSeq}`);
 	try {
 		const env = { GIT_INDEX_FILE: index };
 		git(dir, ["read-tree", "HEAD"], env);
 		git(dir, ["add", "-A"], env);
-		const tree = git(dir, ["write-tree"], env);
-		return git(dir, ["commit-tree", tree, "-p", "HEAD", "-m", "pi-guard review snapshot"]);
+		return git(dir, ["write-tree"], env);
 	} finally {
 		rmSync(index, { force: true });
 	}
+}
+
+// A commit holding the app's working tree as it is now, uncommitted and untracked (not ignored) files included.
+// Reuses HEAD when the tree is clean so no dangling commit object is created.
+export function snapshot(dir: string): string {
+	const tree = workTree(dir);
+	if (tree === git(dir, ["rev-parse", "HEAD^{tree}"])) return git(dir, ["rev-parse", "HEAD"]);
+	return git(dir, ["commit-tree", tree, "-p", "HEAD", "-m", "pi-guard review snapshot"]);
 }
 
 const sameTree = (dir: string, a: string, b: string) => git(dir, ["rev-parse", `${a}^{tree}`]) === git(dir, ["rev-parse", `${b}^{tree}`]);
@@ -291,11 +380,11 @@ const exists = (dir: string, sha: string) => {
 const NOT_REVIEWED = [":(exclude)package-lock.json", ":(exclude,glob)**/*.lock", ":(exclude)dist", ":(exclude)node_modules", ":(exclude,glob)**/*.min.js", ":(exclude,glob)**/*.map"];
 
 /** True when the app's working tree is exactly what the last scoped review covered. */
-export function upToDate(dir: string, branch: Iterable<unknown>): boolean {
-	const last = lastReview(branch, dir);
+export function upToDate(dir: string, branch: Iterable<unknown>, runState: RunState = defaultRunState, runText: RunText = defaultRunText): boolean {
+	const last = lastReview(branch, dir, runState, runText);
 	if (!last) return false;
 	try {
-		return exists(dir, last) && sameTree(dir, last, snapshot(dir));
+		return exists(dir, last) && git(dir, ["rev-parse", `${last}^{tree}`]) === workTree(dir);
 	} catch {
 		return false;
 	}
@@ -307,7 +396,7 @@ export function screenUpToDate(dir: string, branch: Iterable<unknown>): boolean 
 	const last = lastScreen(branch, dir);
 	if (!last) return false;
 	try {
-		return exists(dir, last) && !git(dir, ["diff", "--name-only", last, snapshot(dir)]).split("\n").some(uiFile);
+		return exists(dir, last) && !git(dir, ["diff", "--name-only", `${last}^{tree}`, workTree(dir)]).split("\n").some(uiFile);
 	} catch {
 		return false;
 	}
@@ -334,7 +423,15 @@ export function specText(dir: string): string | undefined {
 
 /** The blocks appended to a screenshot command's result: the picture, the spec and Michael's pictures from the branch
  *  to compare it with, the comparison owed, and the mark. */
-export function screenContent(file: string, dir: string, snap: string, branch: Iterable<unknown> = [], upload?: string, home = homedir()): ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] {
+export function screenContent(
+	file: string,
+	dir: string,
+	snap: string,
+	branch: Iterable<unknown> = [],
+	upload?: string,
+	home = homedir(),
+	opts?: { specAlreadyShown?: boolean; picturesAlreadyShown?: boolean; orchestrator?: boolean },
+): ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] {
 	let bytes: Buffer;
 	try {
 		bytes = readFileSync(file);
@@ -346,7 +443,7 @@ export function screenContent(file: string, dir: string, snap: string, branch: I
 	const pictures = userPictures(branch).filter((p) => p.data.length <= (MAX_PICTURE_BYTES * 4) / 3);
 	return [
 		{ type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
-		...screenCompareContent(specText(dir), pictures, requestFiles(branchRequests(branch), home), upload),
+		...screenCompareContent(specText(dir), pictures, requestFiles(branchRequests(branch, 2000, dir, home), home), upload, opts),
 		{ type: "text", text: screenMark(dir, snap, upload) },
 	];
 }
@@ -356,12 +453,20 @@ export function screenContent(file: string, dir: string, snap: string, branch: I
 /** Model ids llama-swap reports as loaded and ready; `[]` on any failure. A reviewer may name one of these. */
 export type Resident = () => string[];
 
+const RESIDENT_TTL_MS = 5000;
+let residentCache: { at: number; models: string[] } | undefined;
+
 export function defaultResident(): string[] {
+	const now = Date.now();
+	if (residentCache && now - residentCache.at < RESIDENT_TTL_MS) return residentCache.models;
 	try {
-		const out = execFileSync("curl", ["-s", "--max-time", "2", "http://127.0.0.1:9000/running"], { encoding: "utf8" });
+		const out = execFileSync("curl", ["-s", "--connect-timeout", "0.5", "--max-time", "2", "http://127.0.0.1:9000/running"], { encoding: "utf8" });
 		const { running } = JSON.parse(out) as { running?: { model?: string; state?: string }[] };
-		return (running ?? []).filter((r) => r.state === "ready" && r.model).map((r) => r.model as string);
+		const models = (running ?? []).filter((r) => r.state === "ready" && r.model).map((r) => r.model as string);
+		residentCache = { at: now, models };
+		return models;
 	} catch {
+		residentCache = { at: now, models: [] };
 		return [];
 	}
 }
@@ -375,7 +480,16 @@ function loadedModels(resident: Resident): string[] {
 	}
 }
 
-export function scopeReview(input: Record<string, unknown>, branch: unknown[], cwd: string, home: string, resident: Resident = defaultResident, sessionModel?: string): Block | { dir: string; snap: string; async: boolean } | undefined {
+export function scopeReview(
+	input: Record<string, unknown>,
+	branch: unknown[],
+	cwd: string,
+	home: string,
+	resident: Resident = defaultResident,
+	sessionModel?: string,
+	runState: RunState = defaultRunState,
+	runText: RunText = defaultRunText,
+): Block | { dir: string; snap: string; async: boolean; resolvedModel?: string } | undefined {
 	if (indirectReviewer(input)) {
 		const json = JSON.stringify(input);
 		const named = workspacePath(json, cwd, home);
@@ -396,6 +510,8 @@ export function scopeReview(input: Record<string, unknown>, branch: unknown[], c
 	const named = app || resumed ? undefined : workspacePath(task, callCwd, home);
 	const dir = resumed?.dir ?? app ?? (named ? repoRoot(named, home) : undefined);
 	if (!dir) return undefined;
+	// If REVIEW_ROUNDS BLOCKs already landed on this branch (including async runs), the review gate is open: don't run a 3rd review.
+	if (blockedRounds(branch, dir, runState, runText) >= REVIEW_ROUNDS) return { block: true, reason: REVIEW_ROUNDS_OPEN };
 	// A docs-only change (a design doc, a plan) needs no verify and no screen: keeb 2026-11-17, flash ran the full
 	// verify to get a plan review past this gate.
 	const docsOnly = !codeChanged(dir);
@@ -406,9 +522,9 @@ export function scopeReview(input: Record<string, unknown>, branch: unknown[], c
 	const snap = snapshot(dir);
 	// A review that ended BLOCK is not re-run on the same tree: keeb 2026-11-17 18:27, the orchestrator asked the
 	// reviewer to "re-verify" its P0 with its own counter-evidence, and the gate let the unchanged code through.
-	const blockedAt = lastBlockedReview(branch, dir);
+	const blockedAt = lastBlockedReview(branch, dir, runState, runText);
 	if (blockedAt && exists(dir, blockedAt) && sameTree(dir, blockedAt, snap)) return { block: true, reason: REASONS.reviewBlockedSame };
-	const prev = lastReview(branch, dir);
+	const prev = lastReview(branch, dir, runState, runText);
 	let base: string;
 	let baseFrom: ReviewScope["baseFrom"];
 	if (prev && exists(dir, prev)) {
@@ -423,7 +539,7 @@ export function scopeReview(input: Record<string, unknown>, branch: unknown[], c
 		baseFrom = "main";
 	}
 	if (sameTree(dir, base, snap)) return { block: true, reason: REASONS.reviewNothing };
-	const diffPath = `/tmp/${basename(dir)}-review.diff`;
+	const diffPath = `/tmp/${basename(dir)}-${snap.slice(0, 8)}-review.diff`;
 	writeFileSync(diffPath, git(dir, ["diff", base, snap, "--", ".", ...NOT_REVIEWED]) + "\n");
 	const files = git(dir, ["diff", "--numstat", base, snap, "--", ".", ...NOT_REVIEWED])
 		.split("\n")
@@ -436,13 +552,13 @@ export function scopeReview(input: Record<string, unknown>, branch: unknown[], c
 	// dropped "space and enter switch layers instead of typing", the worker enshrined that behavior in a test, and the
 	// review passed it.
 	const kind: ReviewScope["kind"] = files.some((f) => !reviewFree(f.path)) ? "code" : "docs";
-	const request = branchRequests(branch);
+	const request = branchRequests(branch, 2000, dir, home);
 	const header = reviewHeader({ dir, kind, base, baseFrom, diffPath, files, request, inputs: requestFiles(request, home), kit: app ? styleRules(home) : undefined, verify: hasScript(dir, "verify"), tests: hasScript(dir, "test") });
 	// A resume keeps the run's own cwd, budget and model; only its message is scoped. The revived run is async, and
 	// its result names the new run id (asyncRunId), which the pending mark records.
 	if (resumed) {
 		input.message = `${header}\n${task}`;
-		return { dir, snap, async: true };
+		return { dir, snap, async: true, resolvedModel: sessionModel };
 	}
 	input.task = `${header}\n${task}`;
 	// `async` is the caller's: an async review is marked pending on its launch result and counts once its run
@@ -452,9 +568,9 @@ export function scopeReview(input: Record<string, unknown>, branch: unknown[], c
 	// The review runs on a model that is already loaded: it must never swap the serving group (flash-next, the agent
 	// pair and inkling are exclusive in llama-swap), so when the configured reviewer model is not loaded it runs on the
 	// session's (rules.ts, pinResidentModel).
-	pinResidentModel(input, readSettings(home), loadedModels(resident), sessionModel);
+	const resolvedModel = pinResidentModel(input, readSettings(home), loadedModels(resident), sessionModel);
 	for (const k of ["context", "thinking", "tools", "skill", "usageBudget"]) delete input[k];
-	return { dir, snap, async: !!input.async };
+	return { dir, snap, async: !!input.async, resolvedModel };
 }
 
 export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean = needsPr, env: Record<string, string | undefined> = process.env, resident: Resident = defaultResident, prState: PrState = ghPrState): void {
@@ -471,9 +587,11 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 	// and whether this is a child, so a session's false positives can be tallied without reading its JSONL by hand (the
 	// measurement protocol of the 2026-11-24 harness review). A log that cannot be written changes nothing about the block.
 	const blockLog = join(home, ".pi", "agent", "tmp", "pi-guard-blocks.jsonl");
-	const logBlock = (reason: string, toolName: string, input: Record<string, unknown> | undefined): Block => {
+	const logBlock = (reason: string, toolName: string, input: Record<string, unknown> | undefined, toolCallId?: string): Block => {
+		if (toolCallId) notes.delete(toolCallId);
 		try {
 			mkdirSync(join(home, ".pi", "agent", "tmp"), { recursive: true });
+			rotateLog(blockLog);
 			const command = typeof input?.command === "string" ? input.command : typeof input?.path === "string" ? input.path : typeof input?.agent === "string" ? `agent:${input.agent}` : "";
 			appendFileSync(blockLog, `${JSON.stringify({ t: new Date().toISOString(), pid: process.pid, child, reason: reasonKey(reason), tool: toolName, call: createHash("sha256").update(command).digest("hex").slice(0, 10) })}\n`);
 		} catch {
@@ -486,10 +604,14 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 	const reviews = new Map<string, { dir: string; snap: string; async: boolean }>();
 	// Screenshot commands in flight: tool call id -> the app and the snapshot the picture will show.
 	const screens = new Map<string, { dir: string; snap: string; upload?: string }>();
-	// Apps checked once for a checkout left on a merged branch; apps whose rules this session was handed (again after a
-	// compaction, which summarises them away); and the notes owed to the call that triggered either, by tool call id.
-	const freshened = new Set<string>();
+	// Apps checked once for a checkout left on a merged branch (`switched`), once for inherited dirty files
+	// (`inheritedNoted`), and once for app rules (`briefed`, cleared on compaction).
+	const switched = new Set<string>();
+	const inheritedNoted = new Set<string>();
 	const briefed = new Set<string>();
+	// Screenshot dedup per app (cleared on compaction): spec content hash and whether Michael's pictures were shown.
+	const shownSpecs = new Map<string, string>();
+	const shownPics = new Set<string>();
 	// Kit patterns already handed to each app this session (again after a compaction), and the design system page they
 	// come from: kit/demo/index.html in this repo, read once; the live page is the same file deployed.
 	const handed = new Map<string, Set<string>>();
@@ -532,34 +654,98 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 	// Reviewer launches the guard could not tie to an app: their result says so, since they never count.
 	const unscoped = new Set<string>();
 
+	// Static session-type tool loadout at session_start (zero KV-cache churn; `/tools all` restores all tools).
+	let initialTools: string[] | undefined;
+	if (!child) {
+		pi.on("session_start", () => {
+			if (!pi.getActiveTools || !pi.setActiveTools) return undefined;
+			const active = pi.getActiveTools();
+			initialTools = active.slice();
+			const deactivate = new Set(chat ? ["bg_bash", "bg_status", "bg_cancel", "todo"] : ["memory_forget", "memory_restore"]);
+			const next = active.filter((t) => !deactivate.has(t));
+			if (next.length !== active.length) pi.setActiveTools(next);
+			return undefined;
+		});
+		pi.registerCommand?.("tools", {
+			description: "Inspect or restore active tools (`/tools all` re-enables session-filtered tools)",
+			handler: (args) => {
+				if (!pi.getActiveTools || !pi.setActiveTools) return;
+				if (args.trim() === "all") {
+					const all = pi.getAllTools?.().map((t) => t.name) ?? initialTools;
+					if (all?.length) pi.setActiveTools(all);
+				}
+			},
+		});
+	}
+	const outDir = spillDir();
+	pi.on("session_shutdown", () => {
+		cleanSpillDir(outDir);
+		return undefined;
+	});
+
 	// The last few tool calls, each a no-op or not: the third no-op in the window ends the turn (REASONS.stuck).
 	let recent: boolean[] = [];
+	// Identical consecutive tool-call loop breaker (REASONS.stuckRepeat).
+	let lastSig = "";
+	let repeatCount = 0;
 	// Scripts in flight that write files in an app or repo: tool call id -> the tree and its snapshot before the call.
 	const scripts = new Map<string, { dir: string; snap: string }>();
 
 	pi.on("tool_call", (event, ctx) => {
-		const branch = () => [...(ctx.sessionManager?.getBranch() ?? [])];
+		let branchCache: unknown[] | undefined;
+		const branch = () => (branchCache ??= [...(ctx.sessionManager?.getBranch() ?? [])]);
+		const runStateCache = new Map<string, ReturnType<RunState>>();
+		const runState: RunState = (id) => {
+			let s = runStateCache.get(id);
+			if (s === undefined) {
+				s = defaultRunState(id);
+				runStateCache.set(id, s);
+			}
+			return s;
+		};
+		const runTextCache = new Map<string, string | undefined>();
+		const runText: RunText = (id) => {
+			if (!runTextCache.has(id)) runTextCache.set(id, defaultRunText(id));
+			return runTextCache.get(id);
+		};
+
+		const sig = callSignature(event.toolName, event.input ?? {});
+		if (sig === lastSig) repeatCount++;
+		else {
+			lastSig = sig;
+			repeatCount = 1;
+		}
+		if (repeatCount >= REPEAT_LIMIT) {
+			lastSig = "";
+			repeatCount = 0;
+			return { ...logBlock(REASONS.stuckRepeat, event.toolName, event.input, event.toolCallId), terminate: true };
+		}
+
 		if (event.toolName === "edit" || event.toolName === "write") recent = [];
 		else {
 			recent = [...recent, noopCall(event.toolName, event.input ?? {})].slice(-NOOP_WINDOW);
 			if (recent.at(-1) && recent.filter(Boolean).length >= NOOP_LIMIT) {
 				recent = [];
-				return { ...logBlock(REASONS.stuck, event.toolName, event.input), terminate: true };
+				return { ...logBlock(REASONS.stuck, event.toolName, event.input, event.toolCallId), terminate: true };
 			}
 		}
 		// The first call into an app this session: a clean checkout on a merged branch goes back to main before the
 		// call runs, so neither the worker's edits nor the orchestrator's commit land on top of the merge.
 		const scope = callScope(event.toolName, event.input ?? {}, ctx.cwd, home);
 		const app = child ? undefined : scope;
-		if (app && !freshened.has(app)) {
-			freshened.add(app);
+		if (app && !switched.has(app)) {
+			switched.add(app);
 			const stale = mergedBranch(app, prState);
 			const head = stale ? switchToMain(app) : undefined;
 			if (stale && head) addNote(event.toolCallId, switchedNote(app, stale, head, mainBranch(app)));
-			// Changes already in the tree were left by an earlier session: the note names them, and commits wait for Michael.
-			// Unless this session already worked here: then they are its own, found again after a restart.
-			const left = workedIn(branch(), app, home, event.toolCallId) ? [] : dirtyFiles(app);
-			if (left.length) addNote(event.toolCallId, inheritedNote(app, left));
+		}
+		// Changes already in the tree were left by an earlier session: detect before checkToolCall so an immediate
+		// `git commit` on the first call is also blocked, but only commit `inheritedNoted` once the call is allowed.
+		let freshDirty: string[] = [];
+		const checkInherited = Boolean(app && !inheritedNoted.has(app));
+		if (checkInherited && app) {
+			freshDirty = workedIn(branch(), app, home, event.toolCallId) ? [] : dirtyFiles(app);
+			if (freshDirty.length) addNote(event.toolCallId, inheritedNote(app, freshDirty));
 		}
 		let wrote: string | undefined;
 		const block = checkToolCall(event.toolName, event.input ?? {}, {
@@ -571,22 +757,22 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 			// branch whose reviews ended BLOCK REVIEW_ROUNDS times (the PR body carries the findings; Michael decides).
 			reviewed: (dir) => {
 				const b = branch();
-				return upToDate(dir, b) || blockedRounds(b, dir) >= REVIEW_ROUNDS;
+				return upToDate(dir, b, runState, runText) || blockedRounds(b, dir, runState, runText) >= REVIEW_ROUNDS;
 			},
 			codeChanged,
 			docsChanged,
-			reviewGap: (dir) => reviewGap(branch(), dir),
+			reviewGap: (dir) => reviewGap(branch(), dir, runState, runText),
 			repoRoot: (path) => repoRoot(path, home),
 			tool: event.toolName,
 			lines,
 			rewrites,
 			rewrote: (dir) => void (wrote = dir),
 			orchestrator,
-			busy: (dir) => busyWorker(branch(), dir, ctx.cwd, home),
+			busy: (dir) => busyWorker(branch(), dir, ctx.cwd, home, runState),
 			screenSeen: (dir) => screenUpToDate(dir, branch()),
 			uiChanged,
 			inherited: (dir) => {
-				const files = inheritedChanges(branch(), dir);
+				const files = [...new Set([...inheritedChanges(branch(), dir), ...(dir === app ? freshDirty : [])])];
 				if (!files.length) return [];
 				const now = new Set(dirtyFiles(dir));
 				return files.filter((f) => now.has(f));
@@ -594,8 +780,30 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 			discardOrdered: () => discardOrder(branch()),
 			onTrunk,
 		});
+		if (block) return logBlock(block.reason, event.toolName, event.input ?? undefined, event.toolCallId);
+
+		// Subagent block checks run before committing one-time per-app notes (`inheritedNoted`, `briefed`, `handed`).
+		const model = (ctx as { model?: { provider?: string; id?: string } }).model;
+		const sessionModel = model?.provider && model.id ? `${model.provider}/${model.id}` : undefined;
+		let scoped: ReturnType<typeof scopeReview>;
+		if (event.toolName === "subagent" && event.input) {
+			// A run that spent its whole tool budget is not revived: the revive thrashes in the same context.
+			if (event.input.action === "resume" && exhaustedRun(event.input.id)) return logBlock(REASONS.resumeExhausted, event.toolName, event.input, event.toolCallId);
+			// A resume after a stop tells the worker the stopped run's follow-up is withdrawn (its session file still holds it).
+			noteWithdrawn(event.input, branch());
+			try {
+				scoped = scopeReview(event.input, branch(), ctx.cwd, home, resident, sessionModel, runState, runText);
+			} catch (err) {
+				notes.delete(event.toolCallId);
+				return { block: true, reason: `Blocked: pi-guard could not prepare the review diff (${(err as Error).message.split("\n")[0]}). Check the app's git state (git status in the app), then call the reviewer again.` };
+			}
+			if (scoped && "block" in scoped) return logBlock(scoped.reason, event.toolName, event.input, event.toolCallId);
+		}
+
+		// All blocking checks passed — commit one-time session state now.
+		if (checkInherited && app) inheritedNoted.add(app);
 		// A script that writes files runs; its result says what it changed (rewriteNote), from a snapshot taken now.
-		if (!block && wrote && event.toolCallId) {
+		if (wrote && event.toolCallId) {
 			try {
 				const dir = git(wrote, ["rev-parse", "--show-toplevel"]);
 				scripts.set(event.toolCallId, { dir, snap: snapshot(dir) });
@@ -603,7 +811,6 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 				// not a git tree, or no commit yet: the script runs without a note
 			}
 		}
-		if (block) return logBlock(block.reason, event.toolName, event.input ?? undefined);
 		// The first call that goes through into an app: its result carries the app's rules, which a session in home never
 		// loaded and which the skill lists but the model does not read (keeb 2026-11-19: a settings dialog rebuilt by
 		// hand, every kit rule unread). A worker in the app already has AGENTS.md and gets the style rules alone.
@@ -616,7 +823,13 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 		// A UI edit in an app: its result carries the code of the kit patterns it touches, each once per app, and names
 		// what the edit builds by hand. The rules say to fetch the design system page first; 3 of 18 sessions did.
 		if (scope && (event.toolName === "edit" || event.toolName === "write") && typeof event.input?.path === "string") {
-			const text = event.toolName === "write" ? String(event.input.content ?? "") : ((event.input.edits ?? []) as { newText?: unknown }[]).map((e) => String(e?.newText ?? "")).join("\n");
+			const editsArr = Array.isArray(event.input.edits) ? (event.input.edits as { newText?: unknown }[]) : [];
+			const text =
+				event.toolName === "write"
+					? String(event.input.content ?? "")
+					: editsArr.length
+						? editsArr.map((e) => String(e?.newText ?? "")).join("\n")
+						: String(event.input.newText ?? "");
 			// Any other repo under ~/workspace gets the handover once its page or this edit loads the kit from the CDN.
 			const kitDir = inApp ?? (kitLoaded(text) || kitRepo(scope) ? scope : undefined);
 			const abs = absPath(event.input.path, ctx.cwd, home);
@@ -650,39 +863,23 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 			return undefined;
 		}
 		if (event.toolName !== "subagent" || !event.input) return undefined;
-		// A run that spent its whole tool budget is not revived: the revive thrashes in the same context.
-		if (event.input.action === "resume" && exhaustedRun(event.input.id)) return logBlock(REASONS.resumeExhausted, event.toolName, event.input);
-		// A resume after a stop tells the worker the stopped run's follow-up is withdrawn (its session file still holds it).
-		noteWithdrawn(event.input, branch());
-		const model = (ctx as { model?: { provider?: string; id?: string } }).model;
-		const sessionModel = model?.provider && model.id ? `${model.provider}/${model.id}` : undefined;
-		let scoped: ReturnType<typeof scopeReview>;
-		try {
-			scoped = scopeReview(event.input, branch(), ctx.cwd, home, resident, sessionModel);
-		} catch (err) {
-			return { block: true, reason: `Blocked: pi-guard could not prepare the review diff (${(err as Error).message.split("\n")[0]}). Check the app's git state (git status in the app), then call the reviewer again.` };
-		}
-		if (scoped && "block" in scoped) return logBlock(scoped.reason, event.toolName, event.input);
-		// The model the run will use — the one the guard just pinned (scopeReview and pinResidentModel both set
-		// input.model), or the session's when none was pinned — rides back on the result, so the orchestrator stops
-		// believing a dispatch ran on a model the pin had deleted (website 2026-11-24: 12 dispatches named flash-next or
-		// 27b, every one ran on inkling, and the compaction summary kept the wrong belief). Appended by the guard, not
-		// by the model, from what it set; the pin itself is unchanged.
-		const ranOn = () => {
-			const ran = typeof event.input!.model === "string" ? event.input!.model : sessionModel ?? "the session's model";
+		// The model the run will use — the one the guard just pinned or the configured resident model — rides back on
+		// the result so the orchestrator never holds a stale belief about which model ran.
+		const ranOn = (resolved?: string) => {
+			const ran = resolved ?? (typeof event.input!.model === "string" ? event.input!.model : sessionModel ?? "the session's model");
 			const lvl = typeof event.input!.thinking === "string" ? `, thinking ${event.input!.thinking}` : "";
 			addNote(event.toolCallId, `[pi-guard] ran on ${ran}${lvl}.`);
 		};
-		if (scoped) {
+		if (scoped && !("block" in scoped)) {
 			reviews.set(event.toolCallId, scoped);
 			// The review is done looking at the screen: the reviewer's result says the Preview panel exists, once.
 			previewNudge(event.toolCallId, scoped.dir, "review", branch, ctx.cwd);
-			ranOn();
+			ranOn(scoped.resolvedModel);
 		} else if (event.input.agent === "reviewer") unscoped.add(event.toolCallId);
 		// Every other launch (a worker, a scout) runs on a loaded model too, for the same reason as the review.
 		else if (typeof event.input.agent === "string") {
-			pinResidentModel(event.input, readSettings(home), loadedModels(resident), sessionModel);
-			ranOn();
+			const resolved = pinResidentModel(event.input, readSettings(home), loadedModels(resident), sessionModel);
+			ranOn(resolved);
 		}
 		return undefined;
 	});
@@ -704,10 +901,26 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 				// no note is better than a wrong one
 			}
 		}
+		// Truncate oversized bash/grep/find output before appending [pi-guard] notes, spilling the full log to disk.
+		let wasTruncated = false;
+		const rawContent: unknown[] = event.content ?? [];
+		let baseContent: unknown[] = rawContent;
+		if (event.toolName === "bash" || event.toolName === "grep" || event.toolName === "find") {
+			const nonText = rawContent.filter((c) => !c || typeof c !== "object" || (c as { type?: unknown }).type !== "text");
+			const combined = rawContent
+				.filter((c): c is { type: "text"; text?: string } => Boolean(c && typeof c === "object" && (c as { type?: unknown }).type === "text"))
+				.map((c) => c.text ?? "")
+				.join("\n");
+			const trunc = truncateToolOutput(event.toolName, combined, event.toolCallId ?? "call", outDir);
+			if (trunc) {
+				wasTruncated = true;
+				baseContent = [{ type: "text", text: trunc.text }, ...nonText];
+			}
+		}
 		const extra: { type: "text"; text: string }[] = (notes.get(event.toolCallId) ?? []).map((text) => ({ type: "text", text }));
 		notes.delete(event.toolCallId);
-		const withExtra = (content: unknown[]) => ({ content: [...(event.content ?? []), ...content, ...extra], structuredContent: event.structuredContent });
-		const plain = () => (extra.length ? withExtra([]) : undefined);
+		const withExtra = (content: unknown[]) => ({ content: [...baseContent, ...content, ...extra], structuredContent: event.structuredContent });
+		const plain = () => (extra.length || wasTruncated ? withExtra([]) : undefined);
 		const screen = screens.get(event.toolCallId);
 		if (screen) {
 			screens.delete(event.toolCallId);
@@ -716,7 +929,16 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 			if (!file) return plain();
 			// The branch, not the context: Michael's pictures stay on it after a compaction.
 			const branch = [...(ctx?.sessionManager?.getBranch() ?? [])];
-			return withExtra(screenContent(file, screen.dir, screen.snap, branch, screen.upload, home));
+			const spec = specText(screen.dir);
+			const specHash = spec ? createHash("sha256").update(spec).digest("hex").slice(0, 12) : undefined;
+			const specAlreadyShown = Boolean(specHash && shownSpecs.get(screen.dir) === specHash);
+			const picturesAlreadyShown = shownPics.has(screen.dir);
+			const blocks = screenContent(file, screen.dir, screen.snap, branch, screen.upload, home, { specAlreadyShown, picturesAlreadyShown, orchestrator });
+			if (blocks.some((b) => b.type === "image")) {
+				if (specHash) shownSpecs.set(screen.dir, specHash);
+				if (userPictures(branch).length) shownPics.add(screen.dir);
+			}
+			return withExtra(blocks);
 		}
 		if (unscoped.delete(event.toolCallId)) return event.isError ? plain() : withExtra([{ type: "text", text: REVIEW_UNSCOPED }]);
 		const scoped = reviews.get(event.toolCallId);
@@ -743,6 +965,8 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 	pi.on("session_before_compact", () => {
 		briefed.clear();
 		handed.clear();
+		shownSpecs.clear();
+		shownPics.clear();
 		return undefined;
 	});
 
@@ -751,8 +975,11 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 	const promptLog = join(home, ".pi", "agent", "tmp", "pi-guard-prompts.jsonl");
 	let sections: Record<string, number> = {};
 	let sysChars = 0;
+	const memoryState: { cachedSuffix?: string } = {};
 	pi.on("before_agent_start", (event) => {
 		recent = [];
+		lastSig = "";
+		repeatCount = 0;
 		const s = (event.systemPromptOptions?.sections ?? {}) as Record<string, unknown>;
 		sections = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, typeof v === "string" ? v.length : v == null ? 0 : -1]));
 		// pi renders its built-in sections into `systemPrompt` and leaves `sections` holding only what extensions added,
@@ -761,15 +988,19 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 		return undefined;
 	});
 	pi.on("before_provider_request", (event) => {
-		const d = promptDigest(event.payload);
-		if (!d) return undefined;
-		try {
-			mkdirSync(join(home, ".pi", "agent", "tmp"), { recursive: true });
-			appendFileSync(promptLog, `${JSON.stringify({ t: new Date().toISOString(), pid: process.pid, child, ...d, sysChars, sections })}\n`);
-		} catch {
-			// A log that cannot be written changes nothing about the request.
+		const replaced = stabilizeMemoryPrompt(event.payload, child, memoryState);
+		const effective = replaced ?? event.payload;
+		const d = promptDigest(effective);
+		if (d) {
+			try {
+				mkdirSync(join(home, ".pi", "agent", "tmp"), { recursive: true });
+				rotateLog(promptLog);
+				appendFileSync(promptLog, `${JSON.stringify({ t: new Date().toISOString(), pid: process.pid, child, ...d, sysChars, sections })}\n`);
+			} catch {
+				// A log that cannot be written changes nothing about the request.
+			}
 		}
-		return undefined;
+		return replaced;
 	});
 
 	pi.on("agent_before_settle", (event, ctx) => {
@@ -784,7 +1015,7 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 		// The branch, not the context: after a compaction the last todo result is no longer in the context.
 		const open = openTodos(ctx.sessionManager?.getBranch() ?? []);
 		if (shouldNudgeTodos(messages, open)) return { entries: [{ type: "custom_message", customType: TODO_NUDGE_TYPE, content: todoNudge(open), display: true }], continue: true };
-		const apps = appsNeedingPr(messages, home, gitNeedsPr);
+		const apps = appsNeedingPr(messages, home, gitNeedsPr, ctx.cwd);
 		const repos = reposNeedingPr(messages, ctx.cwd, home, (p) => repoRoot(p, home), gitNeedsPr);
 		if (!shouldNudgePr(messages, [...apps, ...repos])) return undefined;
 		const content = [...(apps.length ? [prNudge(apps)] : []), ...(repos.length ? [repoPrNudge(repos)] : [])].join("\n\n");

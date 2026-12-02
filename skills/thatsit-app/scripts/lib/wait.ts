@@ -109,14 +109,26 @@ export async function watchRun(
 ): Promise<void> {
 	const started = Date.now();
 	log(`waiting for CI: ${kind} run ${id} (https://github.com/${repo}/actions/runs/${id}); usually 3-6 min`);
+	let done = false;
+	let polling = false;
 	const ticker = setInterval(() => {
-		void run("gh", ["run", "view", String(id), "--repo", repo, "--json", "jobs"]).then((v) => log(`waiting for CI (${mmss(Date.now() - started)}): ${currentStep(v.stdout)}`));
+		if (done || polling) return;
+		polling = true;
+		void run("gh", ["run", "view", String(id), "--repo", repo, "--json", "jobs"])
+			.then((v) => {
+				if (!done) log(`waiting for CI (${mmss(Date.now() - started)}): ${currentStep(v.stdout)}`);
+			})
+			.catch(() => {})
+			.finally(() => {
+				polling = false;
+			});
 	}, progressMs);
 	ticker.unref?.();
 	let r;
 	try {
 		r = await run("gh", ["run", "watch", String(id), "--repo", repo, "--exit-status"], { timeoutMs });
 	} finally {
+		done = true;
 		clearInterval(ticker);
 	}
 	if (r.timedOut) throw new Error(`${kind} run ${id} did not finish within ${Math.ceil(timeoutMs / 60_000)} min; it may be queued or stuck: https://github.com/${repo}/actions/runs/${id}`);

@@ -114,3 +114,10 @@ test("on exit the done message goes out before the bg-jobs status clears", async
 	const clearedAt = status.findIndex(([k, v]) => k === "bg-jobs" && v === undefined);
 	assert.ok(sentAt >= 0 && clearedAt > sentAt, JSON.stringify(status));
 });
+
+test("skips registering bg tools in a subagent child", () => {
+	const tools: Record<string, any> = {};
+	const pi = { registerTool: (t: any) => void (tools[t.name] = t), on: () => {}, sendMessage: () => {} };
+	bg(pi as any, { env: { PI_SUBAGENT_CHILD: "1" } });
+	assert.deepEqual(Object.keys(tools), []);
+});

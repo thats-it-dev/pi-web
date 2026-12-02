@@ -18,7 +18,7 @@ export const DEFAULT_FILE_INPUT = "input[type=file]";
 export type Screenshot = { file: string; width: number; height: number; issues: string[] };
 
 export const VIEWPORT = { width: 390, height: 844 };
-export const SCALE = 2;
+export const SCALE = 1;
 /** Taller pages are cut here: a longer picture costs the model more than it shows. */
 export const MAX_HEIGHT = 2400;
 export const RENDER_TIMEOUT_MS = 30_000;

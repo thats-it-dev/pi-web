@@ -76,6 +76,7 @@ test("screenshotApp serves the app, waits for app-main, writes the clipped pictu
 	assert.equal(r.file, join(dir, "test-results", "screens", "phone-dark-stats.png"));
 	assert.ok(existsSync(r.file));
 	assert.equal(readFileSync(r.file, "utf8"), "png");
+	assert.equal(SCALE, 1);
 	assert.deepEqual([r.width, r.height], [VIEWPORT.width * SCALE, 1200 * SCALE]);
 	assert.deepEqual(r.issues, []);
 	assert.deepEqual(calls, ["listen", "goto http://127.0.0.1:5173/stats", "shot 1200", "close browser", "close server"]);

@@ -164,21 +164,27 @@ export class RpcHandle implements SessionHandle {
 		};
 	}
 
-	// The tool call a permission dialog is about: the latest one the model asked
-	// for that hasn't finished. pi reports tool_execution_start before the
-	// permission hook runs, so the call is usually already marked running.
+	// The tool call a permission dialog is about: scan forward in the latest assistant
+	// message. pi reports tool_execution_start before the permission hook runs, so the
+	// call is usually already marked running. If multiple tool calls are running
+	// concurrently, fail closed (null) so semi mode never approves one using another's args.
 	pendingTool(): PendingTool | null {
 		const messages = this.conv.partial ? [...this.conv.messages, this.conv.partial] : this.conv.messages;
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const m = messages[i];
 			if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
-			for (let j = m.content.length - 1; j >= 0; j--) {
+			const running: PendingTool[] = [];
+			const unstarted: PendingTool[] = [];
+			for (let j = 0; j < m.content.length; j++) {
 				const b = m.content[j];
 				if (b?.type !== "toolCall") continue;
 				const run = this.conv.tools[b.id];
-				if (!run || run.running) return { name: run?.name ?? b.name, args: run?.args ?? b.arguments };
+				if (run?.running) running.push({ name: run.name, args: run.args });
+				else if (!run) unstarted.push({ name: b.name, args: b.arguments });
 			}
-			return null; // the latest assistant message has no unfinished call
+			if (running.length === 1) return running[0];
+			if (running.length > 1) return null;
+			return unstarted[0] ?? null;
 		}
 		return null;
 	}
@@ -296,7 +302,7 @@ export class RpcHandle implements SessionHandle {
 	}
 
 	private call(cmd: RpcCommand, timeoutMs = COMMAND_TIMEOUT_MS): Promise<RpcResponse> {
-		if (this.exited || !this.proc) return Promise.resolve({ type: "response", command: cmd.type, success: false, error: "pi is not running" });
+		if (this.exited || this.closing || !this.proc) return Promise.resolve({ type: "response", command: cmd.type, success: false, error: "pi is not running" });
 		const id = randomUUID();
 		return new Promise((resolve) => {
 			const timer = setTimeout(() => {

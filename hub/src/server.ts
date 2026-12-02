@@ -351,9 +351,14 @@ export function createHubServer(deps: HubDeps): Server {
 function openSse(res: ServerResponse, cors: Cors) {
 	res.writeHead(200, { ...cors, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
 	res.write(": connected\n\n");
-	const ping = setInterval(() => res.write(": ping\n\n"), SSE_PING_MS);
+	const ping = setInterval(() => {
+		if (res.writableEnded || res.destroyed) return clearInterval(ping);
+		res.write(": ping\n\n");
+	}, SSE_PING_MS);
+	ping.unref();
 	return {
 		send(m: StreamMessage | ListMessage) {
+			if (res.writableEnded || res.destroyed) return;
 			res.write(`data: ${JSON.stringify(m)}\n\n`);
 		},
 		close() {
