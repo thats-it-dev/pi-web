@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { checkKitInvariants } from "./invariants.ts";
 
 test.beforeEach(async ({ page }) => {
 	const errors: string[] = [];
@@ -217,4 +218,50 @@ test(".u.plain renders in --text-primary with a --primary underline on hover", a
 	expect(before.afterW).toBe(0);
 	await link.hover();
 	await expect.poll(() => link.evaluate((el) => parseFloat(getComputedStyle(el, "::after").width))).toBeGreaterThan(20);
+});
+
+test("header title is vertically centered with header buttons", async ({ page }) => {
+	const title = (await page.locator("tk-header h1[slot='title']").boundingBox())!;
+	const row = (await page.locator("tk-header .l1").boundingBox())!;
+	const action = (await page.locator("tk-header button[slot='actions']").boundingBox())!;
+	const titleMid = title.y + title.height / 2;
+	const rowMid = row.y + row.height / 2;
+	const actionMid = action.y + action.height / 2;
+	expect(Math.abs(titleMid - rowMid)).toBeLessThanOrEqual(2);
+	expect(Math.abs(titleMid - actionMid)).toBeLessThanOrEqual(2);
+});
+
+test("tk-progress dispatches tk-goal-reached without layout shift", async ({ page }) => {
+	const prog = page.locator("#prog");
+	await prog.scrollIntoViewIfNeeded();
+	await prog.evaluate((el: any) => {
+		el.value = 10;
+		el.max = 20;
+	});
+	await expect(prog.locator(".nums")).toHaveText("10 / 20 min");
+	const heightBefore = (await prog.boundingBox())!.height;
+	await page.evaluate(() => {
+		(window as any).__goalEvents = 0;
+		document.getElementById("prog")!.addEventListener("tk-goal-reached", () => (window as any).__goalEvents++);
+	});
+	await prog.evaluate((el: any) => {
+		el.value = 20;
+	});
+	await expect(prog.locator(".fill.done")).toHaveCount(1);
+	await expect(prog.locator('[role="progressbar"]')).toHaveAttribute("aria-valuetext", /goal reached/);
+	const heightAfter = (await prog.boundingBox())!.height;
+	expect(Math.abs(heightAfter - heightBefore)).toBeLessThanOrEqual(0.5);
+	expect(await page.evaluate(() => (window as any).__goalEvents)).toBe(1);
+	// Incrementing further past max does not fire again.
+	await prog.evaluate((el: any) => {
+		el.value = 25;
+	});
+	expect(await page.evaluate(() => (window as any).__goalEvents)).toBe(1);
+});
+
+test("demo page passes kit invariants in both light and dark themes", async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	expect(await checkKitInvariants(page)).toEqual([]);
+	await page.locator("#theme").click();
+	expect(await checkKitInvariants(page)).toEqual([]);
 });

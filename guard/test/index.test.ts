@@ -993,7 +993,8 @@ test("a UI edit in an app gets the kit patterns it touches on its result, each o
 	assert.ok(first, "the first UI edit carries the patterns");
 	assert.match(first!, /- This edit builds a `<dialog>` by hand/);
 	assert.match(first!, /## Overlays: Settings dialog\n[^\n]*\n```html\n<tk-sheet heading="Settings"/);
-	assert.match(first!, /## Forms: Pattern CSS\n```css\n\.form \{ display: grid;/);
+	assert.match(first!, /## Forms\n```html\n<div class="form">/);
+	assert.doesNotMatch(first!, /## Forms: Pattern CSS/);
 	assert.doesNotMatch(first!, /## Icons/);
 	// The same patterns again: nothing; a new one: only it. A departure is always said.
 	assert.equal(edit("e2", join(dir, "src", "ui", "settings-dialog.ts"), 'html`<div class="form"><label>x</label><select></select></div>`'), undefined);

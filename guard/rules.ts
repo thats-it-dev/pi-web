@@ -1278,7 +1278,7 @@ function kitRules(s: ReviewScope): string[] {
 		"",
 		`[Kit rules. The diff touches UI files (${ui.join(", ")}); check each changed UI file against these.]`,
 		s.kit,
-		"A changed UI file that hand-builds what the kit provides (a dialog or confirm that is not `tk-sheet` with the `.form` pattern, an on/off control that is not `.switch`, an icon button that is not `.icon-btn`, a pasted SVG icon, a local copy of a kit class or pattern), or that writes a colour, `font-family` or `border-radius`, is a P1 finding and the merge verdict is BLOCK. Exception: when matching an out-of-scope parent container where the kit component cannot technically work (for example, a confirm that must stack above an existing `showModal()` `<dialog>`, where a normal-flow `tk-sheet` renders behind it), report that as a P2 note, never a P1/BLOCK. Code the diff leaves alone is out of scope; a hunk that edits such code and leaves it hand-built is in it.",
+		"A changed UI file that hand-builds what the kit provides (a dialog that is not `tk-sheet` with `.form`, a destructive confirmation that is not `tk-confirm`, tabs that are not `tk-tabs`, a transient alert/goal-reached message rendered as inserted text instead of `toast()` + `<tk-toasts>`, an on/off control that is not `.switch`, an icon button that is not `.icon-btn`, a pasted SVG icon, raw `☰`, a local copy or collision of a reserved kit class like `.form`/`.card`/`.empty`/`.notice`/`.dot`/`.rows`), or that writes a hex/`rgba` colour, `font-family`, `border-radius`, `<16px` input font-size, `--bg` text on `--primary`, or empty/`•` `aside-badge`, is a P1 finding and the merge verdict is BLOCK. Exception: when matching an out-of-scope parent container where the kit component cannot technically work (for example, a confirm that must stack above an existing `showModal()` `<dialog>`), report that as a P2 note, never a P1/BLOCK. Code the diff leaves alone is out of scope; a hunk that edits such code and leaves it hand-built is in it.",
 	];
 }
 
@@ -1325,7 +1325,7 @@ export type KitPattern = { id: string; title: string; caption: string | undefine
 
 const unescapeHtml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 const stripTags = (s: string) => s.replace(/<[^>]+>/g, "");
-const slug = (s: string) => s.toLowerCase().replace(/&amp;/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const slug = (s: string) => s.toLowerCase().replace(/&amp;|&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 /** The patterns on the design system page, in page order: `<article id>` for the examples before its first `<h3>`,
  *  `<article id>/<h3 slug>` for each section after one. Sections without a code block are left out. */
@@ -1348,31 +1348,30 @@ export function kitPatterns(html: string): KitPattern[] {
 	return out;
 }
 
-// What an edit's text says it is building, mapped to the page's patterns, in page order.
-const ICONISH = /<svg\b|<path\b|_ICON\b|icon-btn|\bICONS\[/i;
+// What an edit's text says it is building (by kit tag OR user intent), mapped to the page's patterns, in page order.
+const ICONISH = /<svg\b|<path\b|_ICON\b|icon-btn|\bICONS\[|☰/i;
 const KIT_PICKS: [string, RegExp][] = [
-	["start", /kit\.thatsit\.app\/kit\.(?:css|js)|theme-init\.js|<tk-shell\b|<tk-header\b/],
+	["start", /kit\.thatsit\.app\/kit\.(?:css|js)|@thatsit\/kit|theme-init\.js|<tk-shell\b|<tk-header\b/],
 	["start/a-component", /kit\.thatsit\.app\/lit\.js|\bLitElement\b|customElements\.define/],
-	["layout", /<tk-shell\b|<tk-header\b|data-shell|slot="(?:nav|aside)"/],
+	["layout", /<tk-shell\b|<tk-header\b|data-shell|slot="(?:nav|aside)"|aside-badge/],
 	["buttons", new RegExp(`\\.btn\\b|class="btn\\b|${ICONISH.source}`, "i")],
 	["forms", /<label\b|<input\b|<select\b|<textarea\b|class="form\b|\.form\b|\bswitch\b|aria-checked|<dialog\b|tk-sheet/i],
-	["forms/pattern-css", /<label\b|<input\b|<select\b|<textarea\b|class="form\b|\.form\b|\bswitch\b|aria-checked|<dialog\b|tk-sheet/i],
-	["feedback/toasts", /\btoast\(|tk-toasts/],
-	["feedback/status", /class="status|\.status\b|class="dot\b|\.dot\b/],
-	["feedback/notices", /class="notice|\.notice\b/],
-	["feedback/progress", /tk-progress|<progress\b|progressFraction/],
+	["feedback/toasts", /\btoast\(|tk-toasts|goal reached|\b(?:copied|alert|banner|notify|notification)\b/i],
+	["feedback/status", /class="status|\.status\b|class="dot\b|\.dot\b|\bloading\b/i],
+	["feedback/notices", /class="notice|\.notice\b|\boffline\b|\bwarning\b/i],
+	["feedback/progress", /tk-progress|<progress\b|progressFraction|daily.?goal/i],
 	["feedback/empty-and-loading-states", /class="empty|\.empty\b|class="loading|\.loading\b/],
-	["overlays/settings-dialog", /<dialog\b|tk-sheet|\bsettings\b|\bmodal\b|\bconfirm/i],
-	["overlays/confirm", /<dialog\b|tk-sheet|\bsettings\b|\bmodal\b|\bconfirm/i],
+	["overlays/settings-dialog", /<dialog\b|tk-sheet|\bsettings\b|\bmodal\b/i],
+	["overlays/confirm", /<dialog\b|tk-sheet|tk-confirm|\bconfirm\b|\bdelete\b/i],
 	["lists", /class="rows?\b|\.rows?\b|<ul\b|<li\b|class="card\b|\.card\b|\.kv\b/],
 	["lists/cards", /class="rows?\b|\.rows?\b|<ul\b|<li\b|class="card\b|\.card\b|\.kv\b/],
+	["lists/tabs-and-disclosure", /tk-tabs|role="tablist"|<details\b|class="[^"]*\btabs\b/i],
 	["data", /\bd3\b|<canvas\b|tk-(?:stats?|sparkline|timeseries|bars|heatmap)\b|<svg\b[\s\S]*<(?:polyline|rect|line|circle)\b/i],
 	["icons", ICONISH],
 ];
 
-/** The text loads the kit from its CDN: a repo outside apps that does so gets the kit handover too (website 2026-11-24:
- *  the Task 3 worker spent 11 of its 20 minutes downloading kit.js, kit.css and the kit page to learn the shell). */
-export const kitLoaded = (text: string): boolean => /kit\.thatsit\.app/.test(text);
+/** The text loads the kit from its CDN or workspace package: repos outside apps get the kit handover too. */
+export const kitLoaded = (text: string): boolean => /kit\.thatsit\.app|@thatsit\/kit/.test(text);
 
 /** The ids of the page patterns an edit to `path` with `text` touches. */
 export function kitPatternIds(path: string, text: string): string[] {
@@ -1380,12 +1379,20 @@ export function kitPatternIds(path: string, text: string): string[] {
 	return KIT_PICKS.filter(([, re]) => re.test(t)).map(([id]) => id);
 }
 
+const RESERVED_KIT_RE = /(?:^|[}\n;`])\s*\.(form|card|rows|empty|notice|kv|icon-btn|switch|seg|dot|badge|status)(?:\.[a-z0-9_-]+|\[[^\]]+\])?\s*\{/i;
+
 const KIT_DEPARTURES: [RegExp, (m: RegExpMatchArray) => string][] = [
-	[/<dialog\b/i, () => "This edit builds a `<dialog>` by hand: a settings dialog or confirm is `tk-sheet` with the `.form` pattern inside (below)."],
+	[/<dialog\b/i, () => "This edit builds a `<dialog>` by hand: a settings dialog is `tk-sheet` with `.form` (already in `sharedStyles`), and a confirmation is `tk-confirm`."],
 	[/<path\s[^>]*\bd=/i, () => "Pasted SVG: icons come from the kit (`SETTINGS_ICON`, `TRASH_ICON`, …, `ICONS[name]`, see below); ask for a missing one instead of pasting a path."],
 	[/:\s*(#[0-9a-f]{3,8})\b/i, (m) => `Hex colour ${m[1]}: colours are kit tokens (\`var(--primary)\`, \`var(--text-muted)\`, …), never a value.`],
-	[/\bfont-family\s*:/i, () => "`font-family` in app code: the kit sets type; `var(--font-body)`, `var(--font-display)` or `var(--font-mono)` at most."],
-	[/\bborder-radius\s*:\s*\d/i, () => "`border-radius` with a value: `var(--radius)`; pills belong to the kit's badges, dots and switch."],
+	[/\bfont-family\s*:(?!\s*(?:var\(--font-[\w-]+\)|inherit)\b)/i, () => "`font-family` in app code: the kit sets type; `var(--font-body)`, `var(--font-display)` or `var(--font-mono)` at most."],
+	[/\bborder-radius\s*:\s*(?!0(?:\s|;|$)|50%|999px|var\(--radius\))\d/i, () => "`border-radius` with a value: use `var(--radius)`; pills/circles use `999px`/`50%`."],
+	[/>\s*goal reached!?\s*</i, () => 'Inserted inline "goal reached" text: transient alerts belong in `toast("Goal reached")` (listen to `@tk-goal-reached` on `tk-progress` and mount `<tk-toasts>`).'],
+	[/\baside-badge\s*=\s*(?:""|''|\$\{[^}]*["'][•·.*\-–—]["'][^}]*\}|["'][•·.*\-–—]["'])/, () => 'Empty or punctuation-only `aside-badge`: omit `aside-badge` unless showing a real count or short label.'],
+	[/>\s*☰\s*</, () => 'Raw unicode `☰`: use `<tk-header>` inside `<tk-shell>` or import `MENU_ICON` from the kit.'],
+	[RESERVED_KIT_RE, (m) => `Re-declared or collided with reserved \`sharedStyles\` class \`.${m[1]}\`: \`sharedStyles\` already ships it; remove duplicate CSS or rename your custom class.`],
+	[/\bbackground(?:-color)?\s*:\s*var\(\s*--primary\s*\)[^}]*\bcolor\s*:\s*var\(\s*--bg\s*\)|\bcolor\s*:\s*var\(\s*--bg\s*\)[^}]*\bbackground(?:-color)?\s*:\s*var\(\s*--primary\s*\)/i, () => "Low light-mode contrast: `var(--bg)` text on `var(--primary)` fails WCAG AA (~1.7:1). Use `.btn` or `.seg button.on` instead."],
+	[/\b(?:input|select|textarea)\b[^{]*\{[^}]*\bfont-size\s*:\s*(?:1[0-5]|[0-9])(?:\.\d+)?px\b/i, () => "Form control `font-size` under `16px` triggers iOS Safari zoom: keep `sharedStyles`'s `16px` input/select styling."],
 ];
 
 /** What an edit builds by hand that the kit provides, one line each; empty when nothing does. */

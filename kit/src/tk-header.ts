@@ -25,12 +25,12 @@ export class TkHeader extends LitElement {
 		sharedStyles,
 		css`
 			:host { display: block; position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); padding-top: env(safe-area-inset-top); transition: transform 0.2s ease; }
-			header { display: grid; gap: 6px; padding: 10px 18px 9px; }
-			.l1 { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+			header { display: grid; gap: 6px; padding: 9px 18px; }
+			.l1 { display: flex; align-items: center; gap: 12px; min-width: 0; }
 			.menu:not(.icon-btn) { display: none; font-size: 1.2rem; line-height: 1; align-self: center; }
 			.menu.icon-btn { align-self: center; margin-left: -8px; }
-			.aside-toggle { width: auto; min-width: 36px; gap: 6px; grid-auto-flow: column; align-self: center; }
-			::slotted(h1) { font-family: var(--font-display); font-weight: 400; font-size: 1.15rem; letter-spacing: 0.02em; margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+			.aside-toggle { width: auto; min-width: 36px; gap: 6px; grid-auto-flow: column; align-self: center; padding-inline: 8px; margin-right: -8px; }
+			::slotted(h1) { font-family: var(--font-display); font-weight: 400; font-size: 1.15rem; line-height: 1.25; letter-spacing: 0.02em; margin: 0; flex: 1; min-width: 0; align-self: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 			::slotted([slot="actions"]) { flex: none; align-self: center; }
 			@media (max-width: 899px) {
 				header { padding: 8px 14px; }

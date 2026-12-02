@@ -261,21 +261,8 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
   &lt;label&gt;&lt;input type=&quot;checkbox&quot; checked&gt; Sound on&lt;/label&gt;
 &lt;/div&gt;</code></pre>
 </figure>
-				<h3>Pattern CSS</h3>
-				<pre data-lang="css"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>.form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 16px; align-items: center; }
-.form label { color: var(--text-secondary); }
-.form .hint, .form .error { grid-column: 1 / -1; margin-top: -10px; font-size: 0.85rem; }
-.form .hint { color: var(--text-muted); }
-.form .error { color: var(--accent); }
-.form input[aria-invalid=&quot;true&quot;], .form select[aria-invalid=&quot;true&quot;] { border-color: var(--accent); }
-.form input:not([type=&quot;checkbox&quot;]):not([type=&quot;radio&quot;]), .form select { width: 220px; max-width: 100%; justify-self: end; }
-.form .switch { justify-self: end; }
-.form label:has(input) { display: inline-flex; align-items: center; gap: 8px; color: var(--text-primary); }
-.form label:has(input[type=&quot;checkbox&quot;]) { grid-column: 1 / -1; }
-.form textarea { width: 100%; grid-column: 1 / -1; }
-@media (max-width: 480px) { .form input:not([type=&quot;checkbox&quot;]):not([type=&quot;radio&quot;]), .form select { width: 160px; } }
-input[type=&quot;checkbox&quot;], input[type=&quot;radio&quot;] { accent-color: var(--primary); width: 18px; height: 18px; margin: 0; }</code></pre>
 				<ul class="rules">
+					<li><code>.form</code> ships in <code>sharedStyles</code> — never copy or re-declare its CSS in app components.</li>
 					<li>Every control has a label: <code>for</code>/<code>id</code>, or <code>aria-labelledby</code> for the switch. Placeholders are examples, not labels.</li>
 					<li>The switch is <code>&lt;button class="switch" role="switch" aria-checked&gt;</code> for an immediate on/off; a checkbox is for a choice that is saved with the form. Never a checkbox styled as a switch.</li>
 					<li>Numbers: <code>type="number" inputmode="numeric"</code> with <code>min</code>, <code>max</code>, <code>step</code>; the keyboard is right on phones and the browser validates.</li>
@@ -309,26 +296,24 @@ toast(&quot;Could not sync&quot;, &quot;error&quot;);      // one &lt;tk-toasts&
 				<figure class="ex">
 <div class="demo"><div class="notice"><span data-icon="info"></span><p>Practice is saved on this device only. Nothing leaves it.</p></div>
 					<div class="notice alert"><span data-icon="triangle-alert"></span><p>Offline since 12:30. Changes are kept and sent when you are back.</p></div></div>
-<pre data-lang="css"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>.notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; background: var(--panel); border-left: 3px solid var(--primary); border-radius: var(--radius); }
-.notice.alert { border-left-color: var(--accent); }
-.notice svg { width: 18px; height: 18px; flex: none; margin-top: 2px; color: var(--text-muted); }
-.notice.alert svg { color: var(--accent); }
-.notice p { margin: 0; }</code></pre>
+<figcaption>Ships in <code>sharedStyles</code>. Use for persistent inline context — never for transient alerts or action results (those use <code>toast()</code>).</figcaption>
+<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;div class=&quot;notice&quot;&gt;${INFO_ICON}&lt;p&gt;Practice is saved on this device only.&lt;/p&gt;&lt;/div&gt;
+&lt;div class=&quot;notice alert&quot;&gt;${WARNING_ICON}&lt;p&gt;Offline. Changes are kept locally.&lt;/p&gt;&lt;/div&gt;</code></pre>
 </figure>
 				<h3>Progress</h3>
 				<figure class="ex">
 <div class="demo"><tk-progress id="prog" label="today" unit="min"></tk-progress></div>
-<figcaption>tk-progress is the one progress bar; it reads out as a progressbar with its value and goal. For the whole picture, see Data.</figcaption>
-<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;tk-progress label=&quot;today&quot; unit=&quot;min&quot; .value=${12} .max=${30}&gt;&lt;/tk-progress&gt;</code></pre>
+<figcaption><code>tk-progress</code> is the one progress bar; it turns green and fires <code>tk-goal-reached</code> when <code>value &gt;= max</code> without shifting layout. Announce reaching a goal with <code>toast()</code>, never inserted text.</figcaption>
+<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;tk-progress label=&quot;today&quot; unit=&quot;min&quot; .value=${12} .max=${30}
+  @tk-goal-reached=${() =&gt; toast(&quot;Daily goal reached&quot;)}&gt;&lt;/tk-progress&gt;</code></pre>
 </figure>
 				<h3>Empty and loading states</h3>
 				<figure class="ex">
 <div class="demo"><div class="empty"><span data-icon="folder"></span><strong>No boards yet</strong><span>Add one to start tracking your keymaps.</span><button class="btn">Add a board</button></div>
 					<div class="status" aria-live="polite"><span class="dot running"></span> Loading sessions…</div></div>
-<figcaption>An empty state says what would be here and offers the first step. Loading is the running dot and words in a polite live region; there is no spinner.</figcaption>
-<pre data-lang="css"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>.empty { display: grid; justify-items: center; gap: 10px; padding: 28px 16px; text-align: center; color: var(--text-muted); border: 1px dashed var(--line); border-radius: var(--radius); }
-.empty strong { color: var(--text-secondary); font-weight: 600; }
-.empty svg { width: 28px; height: 28px; }</code></pre>
+<figcaption>Ships in <code>sharedStyles</code>. An empty state says what would be here and offers the first step. Loading is the running dot and words in a polite live region; there is no spinner.</figcaption>
+<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;div class=&quot;empty&quot;&gt;${FOLDER_ICON}&lt;strong&gt;No boards yet&lt;/strong&gt;&lt;span&gt;Add one to start.&lt;/span&gt;&lt;button class=&quot;btn&quot;&gt;Add a board&lt;/button&gt;&lt;/div&gt;
+&lt;div class=&quot;status&quot; aria-live=&quot;polite&quot;&gt;&lt;span class=&quot;dot running&quot;&gt;&lt;/span&gt; Loading sessions…&lt;/div&gt;</code></pre>
 </figure>
 			</article>
 
@@ -385,23 +370,20 @@ toast(&quot;Could not sync&quot;, &quot;error&quot;);      // one &lt;tk-toasts&
   &lt;/div&gt;`)}
 &lt;/div&gt;</code></pre>
 </figure>
-				<pre data-lang="css"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>.rows { display: grid; border-top: 1px solid var(--line); }
-.row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); min-height: 44px; }
-.row .text { flex: 1; min-width: 0; display: grid; }
-.row .text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .text small { color: var(--text-muted); }
-.row .actions { display: flex; gap: 2px; margin-right: -8px; }</code></pre>
 				<h3>Cards</h3>
 				<figure class="ex">
 <div class="demo"><div class="card"><h3>Streak</h3><p>Six days in a row. One more makes a week.</p><div class="row-end" style="margin:0"><button class="btn ghost">Details</button></div></div>
 					<div class="card"><span class="label">session</span><dl class="kv"><dt>Started</dt><dd>12:30</dd><dt>Length</dt><dd>18 min</dd><dt>Average</dt><dd>34 wpm</dd></dl></div></div>
-<figcaption>A card holds one subject. Lists of cards are rows in disguise; use rows.</figcaption>
-<pre data-lang="css"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 8px; }
-.card h3 { margin: 0; font-size: 1rem; font-weight: 600; }
-.card p { margin: 0; color: var(--text-secondary); }
-.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 0; }
-.kv dt { color: var(--text-muted); }
-.kv dd { margin: 0; font-variant-numeric: tabular-nums; }</code></pre>
+<figcaption><code>.card</code>, <code>.rows &gt; .row</code>, and <code>.kv</code> ship in <code>sharedStyles</code>. A card holds one subject. Lists of cards are rows in disguise; use rows.</figcaption>
+<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;div class=&quot;card&quot;&gt;
+  &lt;h3&gt;Streak&lt;/h3&gt;
+  &lt;p&gt;Six days in a row.&lt;/p&gt;
+  &lt;div class=&quot;row-end&quot;&gt;&lt;button class=&quot;btn ghost&quot;&gt;Details&lt;/button&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class=&quot;card&quot;&gt;
+  &lt;span class=&quot;label&quot;&gt;session&lt;/span&gt;
+  &lt;dl class=&quot;kv&quot;&gt;&lt;dt&gt;Started&lt;/dt&gt;&lt;dd&gt;12:30&lt;/dd&gt;&lt;dt&gt;Length&lt;/dt&gt;&lt;dd&gt;18 min&lt;/dd&gt;&lt;/dl&gt;
+&lt;/div&gt;</code></pre>
 </figure>
 				<h3>Tabs &amp; disclosure</h3>
 				<figure class="ex">
@@ -484,7 +466,7 @@ html`&lt;span class=&quot;hint&quot;&gt;${ICONS[&quot;circle-help&quot;]} How th
 					<li>Import Lit from <code>https://kit.thatsit.app/lit.js</code> and the kit from <code>https://kit.thatsit.app/kit.js</code>, never <code>from "lit"</code>.</li>
 					<li>Only the tokens on this page exist. There is no <code>--tk-*</code> colour; a made-up name renders as nothing, and the template's tests fail on it.</li>
 					<li>No hex colours, font families or radius values in app code; no colour per theme.</li>
-					<li>Use the kit's components and classes before writing CSS; copy a pattern from this page before inventing one; ask for the kit to grow before building a second copy.</li>
+					<li>Use the kit's components and classes before writing CSS; patterns (<code>.form</code>, <code>.card</code>, <code>.rows &gt; .row</code>, <code>.empty</code>, <code>.notice</code>, <code>.kv</code>) ship in <code>sharedStyles</code> — never copy or re-declare their CSS, and never reuse those class names for unrelated elements.</li>
 					<li>Never hand-build panels, drawers, charts or progress bars. Never pick chart colours.</li>
 					<li>Phone first at 390px, dark and light, both checked in a screenshot before review.</li>
 				</ul>
