@@ -1416,6 +1416,57 @@ export function kitPatternNote(patterns: KitPattern[], departures: string[]): st
 	return [head, ...departures.map((d) => `- ${d}`), ...body.flatMap((b) => ["", b])].join("\n");
 }
 
+/** True when an edited file path or content touches ATProto OAuth, PDS sync, or shared layout/entity identity. */
+export function atprotoEdit(relPath: string, text: string): boolean {
+	if (/^(?:node_modules|dist|test|e2e|kit|guard|skills)\//.test(relPath) || /\.test\.[tj]s$/i.test(relPath)) return false;
+	return (
+		/(?:^|\/)(?:atproto|oauth|lexicon)/i.test(relPath) ||
+		/(?:@atproto\/|com\.atproto\.repo\.|oauth-client|client-metadata|adoptShared\s*\(|function\s+importId\b|putProgress\b|listRecords\b|application_type["']?\s*:\s*["']web["'])/.test(text)
+	);
+}
+
+const ATPROTO_DEPARTURES: [RegExp, () => string][] = [
+	[/\boffline_access\b/, () => 'Non-standard OIDC scope `offline_access`: remove it; ATProto OAuth grants refresh tokens via `grant_types: ["authorization_code", "refresh_token"]` and granular `repo:<nsid>` scopes.'],
+	[/\btransition:generic\b/, () => "Broad `transition:generic` scope: request granular `atproto repo:<nsid> ...` scopes instead."],
+	[/application_type["']?\s*:\s*["']web["'][\s\S]{0,600}http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])/i, () => "Loopback `http://` redirect URI on `application_type: \"web\"`: ATProto auth servers reject non-`https:` web redirects."],
+	[/com\.atproto\.repo\.(?:putRecord|createRecord|applyWrites)(?!#)(?![\s\S]{0,360}\bvalidate\s*:\s*false\b)/, () => "Custom-namespace repo write missing `validate: false`: Bluesky PDSes reject unknown custom lexicons unless `validate: false` is passed."],
+	[/\.restore\s*\([^)]*\)[\s\S]{0,240}catch\s*(?:\([^)]*\))?\s*\{(?![\s\S]{0,240}(?:Token|Revok|Revoc|Invalid|Auth|status|401|400|deleted))[\s\S]{0,240}removeItem\s*\(/i, () => "Offline-hostile `restore()` catch clears stored DID unconditionally: keep `DID_KEY` on network errors and clear only on explicit revocation (`TokenInvalidError`/`TokenRevokedError`/`deleted`)."],
+	[/for\s*\([^\n]*<\s*(?:[1-9]|1[0-9]|20)\b[^\n]*\)[\s\S]{0,360}listRecords/, () => "Hard-capped `listRecords` loop (`page < N`): paginate with `do { ... cursor = res.cursor; } while (cursor)` until exhausted and keep `cid`."],
+	[/\bflush\s*\([^)]*\)[^{]*\{[\s\S]{0,900}\b(?:newKey|TID\.nextStr)\s*\(/, () => "TID rkey minted inside `flush()`: mint `rkey` at event creation time and reuse it in `flush()` so offline timestamps are exact and retries are idempotent."],
+	[/adoptShared\s*\([^)]*\)[^{]*\{(?![\s\S]{0,700}(?:filter\s*\([^)]*!==|upsert|replace|findIndex))[\s\S]{0,700}if\s*\(\s*![^;{}]*\.some\s*\([\s\S]{0,80}===\s*[^;{}]*\.id/i, () => "`adoptShared` skips updates when ID already exists: upsert geometry/keymap/name in place on pull."],
+	[/function\s+importId\s*\([^)]*\)[^{]*\{(?![\s\S]{0,400}(?:hash|sha|fingerprint|digest|fnv))[\s\S]{0,400}\}/i, () => "`importId` uses filename slug alone: combine a readable slug with a deterministic content fingerprint so identically named files never collide."],
+];
+
+/** ATProto local-first sync & identity anti-patterns spotted in an edit; empty when clean. */
+export function atprotoDepartures(text: string): string[] {
+	const out: string[] = [];
+	for (const [re, say] of ATPROTO_DEPARTURES) if (re.test(text)) out.push(say());
+	return out;
+}
+
+/** True when the branch holds a read of the thatsit-atproto SKILL.md. */
+export function atprotoSkillRead(branch: Iterable<unknown>, home: string): boolean {
+	for (const raw of branch) {
+		const e = raw as Entry;
+		if (e.type !== "message" || e.message?.role !== "assistant" || !Array.isArray(e.message.content)) continue;
+		for (const c of e.message.content as ToolCallPart[]) {
+			const path = c.arguments?.path;
+			if (c.type === "toolCall" && c.name === "read" && typeof path === "string" && /(?:^|\/)thatsit-atproto\/SKILL\.md$/.test(path.replace(/^~(?=\/)/, home))) return true;
+		}
+	}
+	return false;
+}
+
+export const ATPROTO_NOTE_MARK = "[pi-guard] ATProto sync & identity rules";
+
+/** The note appended to an ATProto edit's result: departures spotted + pointer to the thatsit-atproto skill. */
+export function atprotoNote(departures: string[], skillAlreadyRead: boolean): string {
+	const head = skillAlreadyRead
+		? `${ATPROTO_NOTE_MARK} (~/.pi/agent/skills/thatsit-atproto/SKILL.md):`
+		: `${ATPROTO_NOTE_MARK}: read ~/.pi/agent/skills/thatsit-atproto/SKILL.md before finalizing sync, OAuth, progress upload, or shared layout identity. Key invariants: single-flight lock, full cursor pagination keeping cid, fold ALL layouts then upload EVERY dirty layout with swapRecord CAS, pre-minted TID outbox + applyWrites, content-fingerprinted layout IDs + upsert adoptShared + UI disambiguation.`;
+	return departures.length ? [head, ...departures.map((d) => `- ${d}`)].join("\n") : head;
+}
+
 /** `raw` as an absolute path: `~` and `$HOME` expanded, a relative path resolved against `cwd`. */
 export function absPath(raw: string, cwd: string, home: string): string {
 	const expanded = raw.replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home);
