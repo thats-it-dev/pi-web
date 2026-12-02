@@ -38,3 +38,7 @@ body {
 	-webkit-text-size-adjust: 100%;
 	transition: background-color 0.3s ease, color 0.3s ease;
 }
+.u { position: relative; color: var(--primary); text-decoration: none; }
+.u.plain { color: var(--text-primary); }
+.u::after { content: ""; position: absolute; left: 0; bottom: -3px; height: 2px; width: 0; background: var(--primary); transition: width 0.2s ease-out; }
+.u:hover::after, .u:focus-visible::after, .u.on::after { width: 100%; }

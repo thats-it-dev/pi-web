@@ -87,8 +87,9 @@ export const sharedStyles = css`
 	details > :not(summary) { margin-top: 8px; }
 	:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 	.u { position: relative; }
+	.u.plain { color: var(--text-primary); }
 	.u::after { content: ""; position: absolute; left: 0; bottom: -3px; height: 2px; width: 0; background: var(--primary); transition: width 0.2s ease-out; }
-	.u:hover::after, .u.on::after { width: 100%; }
+	.u:hover::after, .u:focus-visible::after, .u.on::after { width: 100%; }
 	.btn {
 		display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 		background: var(--primary); color: #000;
