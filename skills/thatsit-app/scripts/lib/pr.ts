@@ -89,7 +89,7 @@ export async function openPr(
 		}
 	}
 	if (o.gatewayPr !== undefined && !hasGatewayFiles(dir)) {
-		throw new Error(`${name} predates gateway support; tell Michael (it needs the current template's gateway files)`);
+		throw new Error(`${name} predates gateway support; run sync-template, commit, then rerun`);
 	}
 	if ((await branchOf(dir, run)) === "main") throw new Error("pr will not run on main; create one with git switch -c <name>, commit, then run pr");
 	await requireClean(dir, run);

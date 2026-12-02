@@ -325,7 +325,7 @@ test("pr --gateway-pr refuses an app that predates gateway support, before pushi
 		const f = fakeRun(appPrTable());
 		await assert.rejects(
 			openPr(appDir(true, files), { title: "t", body: "b", gatewayPr: 12 }, f.run, { clock: clock() }),
-			/^Error: foo predates gateway support; tell Michael \(it needs the current template's gateway files\)$/,
+			/^Error: foo predates gateway support; run sync-template, commit, then rerun$/,
 		);
 		assert.ok(!f.lines().some((l) => l.startsWith("git push")));
 	}

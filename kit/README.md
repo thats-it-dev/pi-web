@@ -8,6 +8,8 @@ Shared building blocks for thatsit.app apps: `sharedStyles` (Lit), `toast()`, vi
 <script src="/theme-init.js" data-key="my-app:theme"></script>
 ```
 
+At runtime, use `getTheme(key?)`, `setTheme(pref, key?)`, `resolveTheme(pref, prefersDark)`, and `watchTheme(key?)` from `kit.js` to read, change, and keep `<html data-theme>` + `<meta name="theme-color">` in sync (dispatches `tk-theme-change` on `window`).
+
 The API is additive-only: exports, CSS custom properties and published files are never removed or renamed.
 
 ## Using the kit by URL
@@ -129,15 +131,52 @@ A `tk-sheet` opened while a drawer is open stays usable, even if the sheet lives
 
 `tk-sheet`:
 
+- `size`: `"sm" | "md" | "lg"`, reflected, default `"md"`. Sets the sheet width (`24rem`, `32rem`, `44rem`) on wide screens.
 - `tk-sheet-toggle`: event sent on open and close. `detail` is `{ open: boolean }`. The shell uses it to keep sheets usable over drawers and to give Escape to the sheet first.
 
-### Shared classes
+`tk-confirm`:
 
-`sharedStyles` now has `.icon-btn` (a 36px square icon button; an `svg` inside is 20px) and `.badge` (a small bordered pill for counts). Use them for your own icon buttons and counts, so they match the header.
+Compact confirmation dialog built on `<tk-sheet size="sm">`:
+
+```html
+<tk-confirm heading="Delete board?" action="Delete" cancel="Keep it" danger .open=${this.confirming}
+	@tk-confirm=${this.remove} @tk-cancel=${this.cancel}>
+	<p>This cannot be undone.</p>
+</tk-confirm>
+```
+
+- `open`, `heading`, `action` (default `"Confirm"`), `cancel` (default `"Cancel"`), `danger` (applies `.btn.danger`), `busy` (disables buttons and sets `aria-busy="true"` on the action button).
+- Events: `tk-confirm` and `tk-cancel` (bubble, composed).
+
+`tk-tabs`:
+
+Accessible tab strip with optional slotted panels (`role="tablist"`/`"tab"`/`"tabpanel"`, roving tabindex, ArrowLeft/ArrowRight/Home/End navigation skipping disabled tabs):
+
+```html
+<tk-tabs value="overview" label="Sections" @tk-tab-change=${(e) => (this.tab = e.detail.value)}>
+	<button slot="tab" data-tab="overview">Overview</button>
+	<button slot="tab" data-tab="history">History</button>
+	<div data-panel="overview">...</div>
+	<div data-panel="history">...</div>
+</tk-tabs>
+```
+
+- `value` (reflected), `label` (`aria-label` on the tablist). Event: `tk-tab-change` with `{ value }`.
+
+`tk-tailnet-only`:
+
+Standard card shown when a spark-gateway call rejects with `OffTailnetError`. Attributes: `heading`, `retry-label`; default slot overrides body copy. Dispatches bubbling, composed `retry` event.
+
+### Shared classes & patterns
+
+`sharedStyles` includes:
+- Controls: `.btn`, `.btn.ghost`, `.btn.danger`, `.btn[aria-busy="true"]`, `.icon-btn` (36px square; `svg` 20px), `.btn svg` (16px), `.switch`, `.seg`, `.u`, `.label`, `.badge`, `.dot`, `.status`, `.row-end`, `.sr-only`.
+- Native elements: styled `input` (text, number, search, `checkbox`, `radio`, `range`, `:disabled`), `select`, `textarea`, and `<details>` / `<summary>` (rotating chevron).
+- Built-in patterns (`patternStyles`, also exported standalone): `.form`, `.card`, `.rows` / `.rows > .row`, `.empty`, `.notice` / `.notice.alert`, `.kv`.
 
 ### Stacking order
 
-Header 5, overlay 10, drawers 20, sheet scrim 30, sheet panel 31. Anything you add should stay below 5 or have a reason to go above 31.
+Header 5, overlay 10, drawers 20. `tk-sheet` (`<dialog>.showModal()`) and `tk-toasts` (`popover="manual"`) render in the browser top layer, so stacked sheets stack in open order above drawers or native dialogs, Escape closes only the topmost sheet, and toasts stay visible above sheets.
 
 ### Rules
 
@@ -170,6 +209,8 @@ Data is always set as a property (`el.data = rows`), never as an attribute. The 
 - `good`: `"up" | "down"`. The change line is green (`--success`) or red (`--accent`) only when `change` starts with `+` or `-`/`−` and `good` says which direction is good. Without `good` the line stays neutral, because "up" is not always good.
 - `trend`: `number[]` property. Used by the sparkline of a `wide` tile.
 - `wide`: `boolean`, reflected. Spans both columns.
+- `href`: `string`, reflected. Turns the tile into a clickable link with hover and focus states.
+- `hint`: `string`. Adds a tooltip (`title` and `aria-description`) and subtle dotted underline on the label.
 
 `tk-sparkline`:
 
@@ -197,7 +238,7 @@ These three share one base, so they behave alike.
 
 **Event.** `tk-readout` bubbles and is composed. `detail` is a `ReadoutDetail`: `{ index: number | null, datum: unknown }`. `index` is `null` at rest. The datum is `{ day, row }` for `tk-timeseries` (`row` is `null` on a skipped day), the row object for `tk-bars`, and the day's row (or `{ day }`) for `tk-heatmap`.
 
-**Keyboard.** Focus the plot, then: Left and Right step one item, Home and End jump to the first and last, Escape returns to rest (only when something is active, so an enclosing `tk-sheet` can still close). On `tk-heatmap`, Up and Down move a week. Blur returns to rest.
+**Keyboard.** Focus the plot, then: Left and Right step one item, Home and End jump to the first and last, Escape returns to rest (only when something is active, so an enclosing `tk-sheet` can still close). On `tk-heatmap`, Left and Right move a week (columns) and Up and Down move a day (rows). Blur returns to rest.
 
 **Accessibility.** The plot is `role="img"` with a label (your `summary`, or one generated from the data). The same data is also a visually hidden table, so nothing is hover-only or color-only. The readout is announced through an `aria-live="polite"` region, at most once every 400 ms, so scrubbing does not flood a screen reader. Marks keep system colors in forced-colors mode and transitions stop under reduced motion.
 
@@ -220,7 +261,7 @@ A day-by-day line chart with up to four series, an optional band between two ser
 - `x`: `string`, default `"day"`. The row field with the day: a `"YYYY-MM-DD"` string, a `Date` or milliseconds, bucketed to the local day. Don't use `toISOString()` to make day keys, it shifts days in UTC. Spans longer than 3660 days keep the latest 3660 (with a console warning).
 - `y`: `string`. Single-series shorthand: the row field to plot.
 - `defined`: `(row) => boolean` property. Single-series shorthand for the series' `defined`.
-- `series`: `{ y, label, defined? }[]` property. Up to four series; more are ignored with a console warning. When both `series` and `y` are set, `series` wins. Series 1 to 4 use `--chart-1` to `--chart-4`. With two or more series the chart shows a legend and the readout names each series.
+- `series`: `{ y, label, defined? }[]` property. Up to four series; more are ignored with a console warning. When both `series` and `y` are set, `series` wins. Series 1 to 4 use `--chart-1` to `--chart-4`, and every visible series gets an end dot. With two or more series the chart shows an interactive legend (click to toggle a series on/off; the last visible series stays on) and the readout names each visible series.
 - `band`: `string`, two field names separated by a space. Washes the area between those two series. The wash uses the color of the first band series.
 - `band-label`: `string`. The legend name of the band.
 - `goal`: `number`. Draws a goal line. An empty or non-numeric attribute means no goal.
@@ -246,6 +287,7 @@ A list of labelled bars with an optional goal. Rows keep the data order, and eve
 - `value`: `string`, default `"value"`. The row field for the number.
 - `goal`: `number`. An empty or non-numeric attribute means no goal. The goal; rows that reach it are `--chart-1`, rows below it are `--chart-2`. Without a goal every bar is `--chart-1`. Status is also written in words (`at goal`, `below goal`) in the readout and the table.
 - `lower`: `boolean`. Lower is better (time between keys). Only applies with a `goal`.
+- `sort`: `"" | "desc" | "asc"`. Optional numeric sort (missing values always stay at the end). Truncated bar names expose their full text via `title`.
 
 A row whose value is not a finite number has no status: an empty bar, `—` in the readout and table, and it is not counted in "N of M at goal".
 
@@ -285,7 +327,7 @@ https://kit.thatsit.app/ is the design system: every token with its role and bot
 
 ## Icons
 
-Lucide icons (ISC, lucide-static 1.73.0) as Lit templates, inline so they follow `currentColor` and carry `aria-hidden`. Import them by name from `kit.js`:
+Lucide icons (ISC, generated from `lucide-static` via `npm run gen-icons -w kit`) as Lit templates, inline so they follow `currentColor` and carry `aria-hidden`. Import them by name from `kit.js`:
 
 ```ts
 import { SETTINGS_ICON, TRASH_ICON, PENCIL_ICON, ICONS } from "https://kit.thatsit.app/kit.js";

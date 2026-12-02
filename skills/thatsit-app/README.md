@@ -5,7 +5,7 @@ A pi skill that turns "build me an app that does X" into a live PWA at `https://
 ## What it does
 
 - **New app:** pi picks a name and asks you to confirm it. The CLI checks the name is free (GitHub repo, Pages project, DNS record), creates the public repo `thats-it-dev/<name>` from `thats-it-dev/app-template`, clones it to `~/workspace/apps/<name>`, writes `app.config.json` and the icons, and creates the Cloudflare Pages project, the custom domain and the proxied CNAME. pi then writes the app (single-page layout, kit components and tokens only), runs the tests and ships: one push to `main`, then the CLI waits for the production deploy and for the domain to answer.
-- **Change:** pi works on a branch and runs `pr`. The CLI runs the checks, pushes, opens or reuses the PR, waits for CI and prints the preview link from the sticky PR comment. pi never merges and never pushes `main` after the first version.
+- **Change:** pi works on a branch and runs `pr` (pushes and opens/reuses the PR in seconds), then runs `pr-wait` in `bg_bash` to wait for CI and print the preview link from the sticky PR comment. pi never merges and never pushes `main` after the first version.
 - **Spark data:** an app that needs the spark (model list, GPU, pi sessions, or a server-side store) goes through the tailnet-only spark gateway (private repo `thats-it-dev/spark-gateway`). The CLI checks out the gateway, registers the app in `apps.json`, and opens a gateway PR whose preview runs on the spark. See "Spark gateway" below.
 
 ## CLI
@@ -14,10 +14,14 @@ A pi skill that turns "build me an app that does X" into a live PWA at `https://
 node scripts/thatsit-app.ts check <name>
 node scripts/thatsit-app.ts new <name> --title "..." --description "..." [--color "#RRGGBB"] [--resume]
 node scripts/thatsit-app.ts ship <dir>
+node scripts/thatsit-app.ts sync-template <dir>
+node scripts/thatsit-app.ts screenshot <dir> [--path /route] [--scheme light] [--click "<sel>"] [--upload <file> [--into "<sel>"]] [--show "<sel>"]
 node scripts/thatsit-app.ts pr <dir> --title "..." --body "..." [--gateway-pr <N>] [--force true]
+node scripts/thatsit-app.ts pr-wait <dir>
 node scripts/thatsit-app.ts gateway-checkout
 node scripts/thatsit-app.ts gateway-register <app>
 node scripts/thatsit-app.ts gateway-pr <dir> --title "..." --body "..."
+node scripts/thatsit-app.ts gateway-pr-wait <dir>
 ```
 
 Each command ends with one `RESULT <json>` line. Exit 0 is success, 1 a failure (the reason is on stderr and in `RESULT`), 2 a usage error. `new --resume` finishes a half-done `new` without creating duplicates. It uses the existing `gh` and `cf` logins on the spark and never handles tokens itself; deploys use the org secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. `THATSIT_APPS_DIR` overrides `~/workspace/apps`.
@@ -30,7 +34,7 @@ pi reads this section (SKILL.md points here) before it builds an app that needs 
 
 - `gateway-checkout` clones `thats-it-dev/spark-gateway` to `~/workspace/apps/spark-gateway` the first time (with the same clone-local git identity as `new`), then `git switch main`, `git pull --ff-only` and `npm ci`. It refuses a dirty checkout. `RESULT {"ok":true,"dir":...}`.
 - `gateway-register <app>` adds `{ "name": "<app>", "pagesSubdomain": "<sub>" }` to `apps.json` (`<sub>` is the app's Pages subdomain without `.pages.dev`, read with `cf pages get`) and commits `Register <app>`. Started on `main`, it first creates the branch `register-<app>`; started on another branch, it commits there. It fails when the app has no Pages project or is already registered. `RESULT` has `dir`, `branch`, `name`, `pagesSubdomain`.
-- `gateway-pr <dir> --title --body` refuses `main`, a dirty tree and any change outside `apps.json` and `apps/<app>/`, runs `npm run typecheck` and `npm test`, pushes, opens (or reuses the open) PR, waits for the GitHub `test` workflow, then for the spark's `spark-preview` commit status (20 minutes in all). `RESULT {"ok":true,"pr":...,"number":N,"preview":"https://spark-713a.tail9274fa.ts.net:<9500+N>"}`.
+- `gateway-pr <dir> --title --body` refuses `main`, a dirty tree and any change outside `apps.json` and `apps/<app>/`, runs `npm run typecheck` and `npm test`, pushes, and opens (or reuses the open) PR in seconds (`RESULT {"ok":true,"pr":...,"number":N}`). Follow with `gateway-pr-wait <dir>` in `bg_bash` to wait for the GitHub `test` workflow and the spark's `spark-preview` commit status (`RESULT {"ok":true,"pr":...,"number":N,"preview":"https://spark-713a.tail9274fa.ts.net:<9500+N>"}`).
 - `pr <dir> ... --gateway-pr <N>` adds the line `Gateway: thats-it-dev/spark-gateway#<N>` to the app PR body, so the app preview talks to gateway preview N, and adds `gatewayPreview` to `RESULT`. The app's `app.config.json` must have `"gateway": true`.
 - `pr <dir> ... --force true` pushes with `git push --force-with-lease` instead of a plain push, for a branch that was rebased or amended after its first push (a plain push is rejected as non-fast-forward). The lease still refuses to overwrite commits that arrived on the remote branch since the last fetch. Anything other than `true`/`1`/`yes` or `false`/`0`/`no` is a usage error.
 
@@ -61,7 +65,7 @@ If the app is already registered, skip steps 2-3 and run `pr` without `--gateway
 - `test run ... failed in` (GitHub CI) or `spark preview ... failed` (the spark's own run): the error ends with the failing test output. Fix the gateway files, commit, rerun `gateway-pr`; it updates the same PR.
 - `gateway-pr only sends apps.json and apps/<app>/ changes`: restore the listed files to their `main` version (or delete the ones you added), commit, rerun.
 - `is not using gateway preview #N` (app `pr`): the app preview was deployed before the Gateway line was in the PR body. Run `cd ~/workspace/apps/<name> && git commit --allow-empty -m "Use gateway preview #N"`, then rerun the same `pr`.
-- `predates gateway support` (app `pr --gateway-pr`): the app was made from a template without `src/gateway.ts` or the Gateway step in `deploy.yml`. Stop and tell Michael; nothing was pushed.
+- `predates gateway support` (app `pr --gateway-pr`): the app was made from a template without `src/gateway.ts` or the Gateway step in `deploy.yml`. Run `sync-template <dir>`, commit, then rerun.
 - `is already registered`: skip `gateway-register`. `has no Pages project`: run `new` first.
 - `No preview`, `did not report a preview` or `did not finish within`: give Michael the PR URL and stop.
 

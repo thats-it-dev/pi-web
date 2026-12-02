@@ -718,26 +718,43 @@ export function configuredAgentModel(settings: unknown, agent: string): string |
 	return typeof model === "string" && model ? model : undefined;
 }
 
+/** The thinking level pi-subagents gives `agent` from settings.json: the agent's override, else the subagents default. */
+export function configuredAgentThinking(settings: unknown, agent: string): string | undefined {
+	const sub = (settings as { subagents?: { agentOverrides?: Record<string, { thinking?: unknown }>; defaultThinking?: unknown } } | undefined)?.subagents;
+	const own = sub?.agentOverrides?.[agent]?.thinking;
+	const level = typeof own === "string" ? own : sub?.defaultThinking;
+	return typeof level === "string" && level ? level : undefined;
+}
+
 /** A subagent runs on a model llama-swap already has loaded (`loaded`: bare ids), never on one that swaps the session's
  *  group out: the caller's model stays when loaded; else the configured one applies when loaded (the call names none);
  *  else the session's own model when loaded, else the first loaded one. Nothing loaded (or no answer): nothing pinned.
+ *  When an Inkling model is selected for a reviewer (or an agent configured with `xhigh`), thinking is capped at
+ *  `medium` so reviews don't stall for minutes in runaway reasoning (keeb 2026-12-01: 9.6k thinking tokens on a 100-line diff).
  *  Returns the resolved model that will actually run so `[pi-guard] ran on ...` stays truthful.
  *  Keeb 2026-11-22: an Inkling session with a Flash-Next reviewer swapped models eight times in 95 minutes. */
 export function pinResidentModel(input: Record<string, unknown>, settings: unknown, loaded: string[], sessionModel: string | undefined): string | undefined {
 	const bare = (m: string) => m.replace(/^spark\//, "");
-	if (typeof input.model === "string" && loaded.includes(bare(input.model))) return input.model;
+	const capThinking = (resolved: string | undefined): string | undefined => {
+		if (!resolved || !/\binkling\b/i.test(bare(resolved))) return resolved;
+		const agent = typeof input.agent === "string" ? input.agent : undefined;
+		const configured = agent ? configuredAgentThinking(settings, agent) : undefined;
+		if (agent === "reviewer" || configured === "xhigh" || input.thinking === "xhigh") input.thinking = "medium";
+		return resolved;
+	};
+	if (typeof input.model === "string" && loaded.includes(bare(input.model))) return capThinking(input.model);
 	delete input.model;
 	const configured = typeof input.agent === "string" ? configuredAgentModel(settings, input.agent) : undefined;
-	if (configured && loaded.includes(bare(configured))) return configured;
+	if (configured && loaded.includes(bare(configured))) return capThinking(configured);
 	if (sessionModel && loaded.includes(bare(sessionModel))) {
 		input.model = sessionModel;
-		return sessionModel;
+		return capThinking(sessionModel);
 	}
 	if (loaded[0]) {
 		input.model = `spark/${loaded[0]}`;
-		return input.model as string;
+		return capThinking(input.model as string);
 	}
-	return configured ?? sessionModel;
+	return capThinking(configured ?? sessionModel);
 }
 
 const PENDING = /\[pi-guard\] review pending (\S+) at ([0-9a-f]{7,64}) run (\S+)/g;
@@ -867,6 +884,23 @@ export const inheritedBlock = (files: string[]): string =>
  *  changes, branch...), and nothing else after it but a stop or "and"/"then". "nuke the old dialog" is a code change. */
 const DISCARD_ORDER =
 	/\b(?:nuke|discard|scrap|trash|throw(?:\s+(?:away|out))?)\s+(?:it|everything|(?:this|that|the|these|those|all(?:\s+of\s+(?:this|that|it))?)(?:\s+(?:work|changes|branch|session|attempt|run))?)(?:\s+(?:away|out))?\s*(?:[.,;!?]|$|\s+(?:and|then|please|we|i|let'?s)\b)/i;
+
+/** Michael's explicit override to open the PR now or skip the review gate (only honored once `verify` is green).
+ *  Negated phrasing ("don't skip review") never triggers it. */
+const REVIEW_OVERRIDE = /\b(?:skip\s+(?:the\s+)?review|just\s+(?:make|open|create|submit)\s+(?:a|the)\s+pr|open\s+(?:a|the)\s+pr\s+now)\b/i;
+const REVIEW_OVERRIDE_NEG = /\b(?:don'?t|do\s+not|never|not)\s+(?:skip\s+(?:the\s+)?review|just\s+(?:make|open|create|submit)\s+(?:a|the)\s+pr)\b/i;
+
+/** True when Michael's latest user message on the branch explicitly directs skipping review or opening the PR now. */
+export function reviewOverride(branch: Iterable<unknown>): boolean {
+	let last = "";
+	for (const raw of branch) {
+		const e = raw as Entry;
+		if (e.type !== "message" || e.message?.role !== "user") continue;
+		const text = userText(e.message).trim();
+		if (text) last = text;
+	}
+	return Boolean(last) && REVIEW_OVERRIDE.test(last) && !REVIEW_OVERRIDE_NEG.test(last);
+}
 
 /** True when Michael's last message on the branch orders the work discarded. */
 export function discardOrder(branch: Iterable<unknown>): boolean {
@@ -1244,7 +1278,7 @@ function kitRules(s: ReviewScope): string[] {
 		"",
 		`[Kit rules. The diff touches UI files (${ui.join(", ")}); check each changed UI file against these.]`,
 		s.kit,
-		"A changed UI file that hand-builds what the kit provides (a dialog or confirm that is not `tk-sheet` with the `.form` pattern, an on/off control that is not `.switch`, an icon button that is not `.icon-btn`, a pasted SVG icon, a local copy of a kit class or pattern), or that writes a colour, `font-family` or `border-radius`, is a P1 finding and the merge verdict is BLOCK. Code the diff leaves alone is out of scope; a hunk that edits such code and leaves it hand-built is in it.",
+		"A changed UI file that hand-builds what the kit provides (a dialog or confirm that is not `tk-sheet` with the `.form` pattern, an on/off control that is not `.switch`, an icon button that is not `.icon-btn`, a pasted SVG icon, a local copy of a kit class or pattern), or that writes a colour, `font-family` or `border-radius`, is a P1 finding and the merge verdict is BLOCK. Exception: when matching an out-of-scope parent container where the kit component cannot technically work (for example, a confirm that must stack above an existing `showModal()` `<dialog>`, where a normal-flow `tk-sheet` renders behind it), report that as a P2 note, never a P1/BLOCK. Code the diff leaves alone is out of scope; a hunk that edits such code and leaves it hand-built is in it.",
 	];
 }
 

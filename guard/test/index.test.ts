@@ -1242,3 +1242,65 @@ test("workTree clean fast-path and snapshot HEAD reuse avoid dangling commits; r
 	rotateLog(f, 100);
 	assert.equal(readFileSync(`${f}.1`, "utf8").length, 200);
 });
+
+test("scopeReview resumed after a BLOCK diffs only changes since the blocked snapshot, not from main", () => {
+	const { home, dir, git } = appRepo();
+	// First change: UI file on the branch, reviewed and BLOCKed.
+	writeFileSync(join(dir, "src", "a.ts"), "export const a = 2;\n");
+	git("add", "-A");
+	git("commit", "-qm", "ui fix");
+	const blockedSnap = snapshot(dir);
+	// Second change: test-only follow-up after the BLOCK.
+	mkdirSync(join(dir, "e2e"), { recursive: true });
+	writeFileSync(join(dir, "e2e", "settings.spec.ts"), "export const t = 1;\n");
+	git("add", "-A");
+	git("commit", "-qm", "add e2e test");
+	const L = "aaaa1111-0000-4000-8000-000000000009";
+	const branch = [
+		msg("toolResult", { toolCallId: "r1", isError: false, content: [{ type: "text", text: `Async: reviewer [${L}]\n${reviewPendingMark(dir, blockedSnap, L)}` }] }),
+		...ready(dir),
+	];
+	const resumed: Record<string, unknown> = { action: "resume", id: "aaaa1111", message: "Added the e2e test." };
+	const res = scopeReview(resumed, branch, home, home, () => [], undefined, () => "complete", () => "## Review\n- Merge verdict: BLOCK");
+	assert.ok(res && !("block" in res));
+	assert.match(String(resumed.message), /e2e\/settings\.spec\.ts/);
+	assert.doesNotMatch(String(resumed.message), /src\/a\.ts/, "unchanged UI file from the blocked pass is not re-diffed on resume");
+	assert.doesNotMatch(String(resumed.message), /\[Kit rules\./, "kit rules are not re-injected when only tests changed since the blocked pass");
+});
+
+test("explicit user override or /skip-review opens the PR gate once verify is green, never before verify", () => {
+	const { home, dir, git } = appRepo();
+	writeFileSync(join(dir, "src", "a.ts"), "export const a = 7;\n");
+	git("add", "-A");
+	git("commit", "-qm", "fix");
+	const commands: Record<string, (args: string, ctx: any) => void> = {};
+	const handlers: Record<string, (event: any, ctx: any) => any> = {};
+	piGuard(
+		{
+			on: (event, handler) => void (handlers[event] = handler),
+			registerCommand: (name, opts) => void (commands[name] = opts.handler),
+		},
+		() => false,
+		{ HOME: home },
+		() => [],
+	);
+	const prCmd = `node ~/.pi/agent/skills/thatsit-app/scripts/thatsit-app.ts pr ${dir} --title "fix" --body "done"`;
+	const edit = msg("assistant", { content: [{ type: "toolCall", id: "e1", name: "edit", arguments: { path: join(dir, "src", "a.ts") } }] });
+	const overrideMsg = msg("user", { content: "The fix is correct just make a PR" });
+	// Without verify after edit: still blocked even with explicit override.
+	const unverifiedCtx = { cwd: dir, sessionManager: { getBranch: () => [edit, ...ready(dir).slice(2), overrideMsg] } };
+	assert.match(handlers.tool_call({ toolName: "bash", toolCallId: "p1", input: { command: prCmd } }, unverifiedCtx)?.reason ?? "", /run the reviewer/);
+	// With verify + screenshot green and explicit override: allowed.
+	const verifiedCtx = { cwd: dir, sessionManager: { getBranch: () => [edit, ...ready(dir), overrideMsg] } };
+	assert.equal(handlers.tool_call({ toolName: "bash", toolCallId: "p2", input: { command: prCmd } }, verifiedCtx), undefined);
+	// Without user override message: blocked until /skip-review is run.
+	const plainCtx = { cwd: dir, sessionManager: { getBranch: () => [edit, ...ready(dir)] } };
+	handlers.before_agent_start({}, plainCtx);
+	assert.match(handlers.tool_call({ toolName: "bash", toolCallId: "p3", input: { command: prCmd } }, plainCtx)?.reason ?? "", /run the reviewer/);
+	commands["skip-review"]("", plainCtx);
+	handlers.before_agent_start({}, plainCtx);
+	assert.equal(handlers.tool_call({ toolName: "bash", toolCallId: "p4", input: { command: prCmd } }, plainCtx), undefined);
+	commands["skip-review"]("off", plainCtx);
+	handlers.before_agent_start({}, plainCtx);
+	assert.match(handlers.tool_call({ toolName: "bash", toolCallId: "p5", input: { command: prCmd } }, plainCtx)?.reason ?? "", /run the reviewer/);
+});

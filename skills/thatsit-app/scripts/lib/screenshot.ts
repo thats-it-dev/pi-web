@@ -89,8 +89,8 @@ export async function appDeps(dir: string): Promise<Deps> {
 // Evaluated in the page as expressions (source text carries no transpiler helpers).
 const RENDERED = "(document.querySelector('app-main')?.shadowRoot?.childElementCount ?? 0) > 0";
 const PAGE_HEIGHT = "Math.ceil(document.documentElement.scrollHeight)";
-// Closes every open <dialog>, through open shadow roots, and says how many it closed.
-const CLOSE_DIALOGS = "(() => { let n = 0; const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.tagName === 'DIALOG' && el.open) { el.close(); n += 1; } if (el.shadowRoot) walk(el.shadowRoot); } }; walk(document); return n; })()";
+// Closes every open <dialog> and <tk-sheet>, through open shadow roots, and says how many it closed.
+export const CLOSE_DIALOGS = "(() => { let n = 0; const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.tagName === 'TK-SHEET' && el.open) { el.open = false; el.dispatchEvent(new CustomEvent('tk-close', { bubbles: true, composed: true })); n += 1; } else if (el.tagName === 'DIALOG' && el.open) { el.close(); n += 1; } if (el.shadowRoot) walk(el.shadowRoot); } }; walk(document); return n; })()";
 
 export async function screenshotApp(dir: string, opts: ScreenshotOpts = {}, deps?: Deps): Promise<Screenshot> {
 	const d = deps ?? (await appDeps(dir));

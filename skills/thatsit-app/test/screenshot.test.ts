@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_HEIGHT, routeOf, SCALE, screenFile, screenshotApp, VIEWPORT } from "../scripts/lib/screenshot.ts";
+import { CLOSE_DIALOGS, MAX_HEIGHT, routeOf, SCALE, screenFile, screenshotApp, VIEWPORT } from "../scripts/lib/screenshot.ts";
 
 test("screenFile names the picture by scheme and route, under the ignored test-results", () => {
 	assert.equal(screenFile("/a/keeb", "dark"), "/a/keeb/test-results/screens/phone-dark.png");
@@ -126,4 +126,5 @@ test("screenshotApp uploads the file after the click, closes the dialog it came 
 	assert.ok(into.calls.includes(`upload ${join(process.cwd(), "x.json")} into dialog input.layout`), "relative paths resolve against the caller's cwd");
 	const miss = await screenshotApp(dir, { upload: "/x.json", into: "#nofile" }, fakes(900).deps);
 	assert.match(miss.issues[0], /^--upload \/x\.json into #nofile: Timeout 10000ms exceeded\.; the picture shows the app without the file$/);
+	assert.match(CLOSE_DIALOGS, /TK-SHEET/, "post-upload cleanup closes <tk-sheet> overlays as well as native <dialog>");
 });

@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, kitLoaded, exhaustedRun, noopCall, NOOP_LIMIT, NOOP_WINDOW, REPEAT_LIMIT, callSignature, rewriteNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, REVIEW_ROUNDS_OPEN, opensPr, previewNote, previewOpened, appBrief, skillRead, styleRulesOf, reasonKey, appDir, appsNeedingPr, asyncRunId, busyWorker, checkToolCall, codeOf, designDoc, pairSettings, pinResidentModel, reviewRun, indirectReviewer, lastBlockedReview, lastReview, lastScreen, noteWithdrawn, promptDigest, REASONS, REVIEW_BUDGET, reviewApp, reviewFree, reviewGap, reviewHeader, requestFiles, reviewBlocked, reviewBlockedMark, reviewMark, reviewPendingMark, REVIEW_NO_VERDICT, REVIEW_UNSCOPED, reviewVerdict, type ReviewScope, screenCompareContent, screenMark, screenResult, screenshotDir, screenshotUpload, uiFile, userPictures, UNKNOWN_RUN, verifiedSinceEdit, NUDGE, NUDGE_TYPE, MERGE_NUDGE, MERGE_NUDGE_TYPE, shouldNudgeMerge, openTodos, partialAnswers, PR_NUDGE_TYPE, prNudge, shouldNudge, shouldNudgePr, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, workspacePath, reposNeedingPr, repoPrNudge, defaultRunState, defaultRunText, type RunState, type RunText } from "./rules.ts";
+import { kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, kitLoaded, exhaustedRun, noopCall, NOOP_LIMIT, NOOP_WINDOW, REPEAT_LIMIT, callSignature, rewriteNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, REVIEW_ROUNDS_OPEN, opensPr, previewNote, previewOpened, appBrief, skillRead, styleRulesOf, reasonKey, appDir, appsNeedingPr, asyncRunId, busyWorker, checkToolCall, codeOf, designDoc, pairSettings, pinResidentModel, reviewOverride, reviewRun, indirectReviewer, lastBlockedReview, lastReview, lastScreen, noteWithdrawn, promptDigest, REASONS, REVIEW_BUDGET, reviewApp, reviewFree, reviewGap, reviewHeader, requestFiles, reviewBlocked, reviewBlockedMark, reviewMark, reviewPendingMark, REVIEW_NO_VERDICT, REVIEW_UNSCOPED, reviewVerdict, type ReviewScope, screenCompareContent, screenMark, screenResult, screenshotDir, screenshotUpload, uiFile, userPictures, UNKNOWN_RUN, verifiedSinceEdit, NUDGE, NUDGE_TYPE, MERGE_NUDGE, MERGE_NUDGE_TYPE, shouldNudgeMerge, openTodos, partialAnswers, PR_NUDGE_TYPE, prNudge, shouldNudge, shouldNudgePr, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, workspacePath, reposNeedingPr, repoPrNudge, defaultRunState, defaultRunText, type RunState, type RunText } from "./rules.ts";
 import { cleanSpillDir, spillDir, truncateToolOutput } from "./truncate.ts";
 
 type Ctx = { cwd: string; sessionManager?: { getBranch(): Iterable<unknown> } };
@@ -527,7 +527,13 @@ export function scopeReview(
 	const prev = lastReview(branch, dir, runState, runText);
 	let base: string;
 	let baseFrom: ReviewScope["baseFrom"];
-	if (prev && exists(dir, prev)) {
+	// A resumed reviewer already holds the blocked pass in its conversation history: diff only what changed since
+	// `blockedAt` instead of re-sending the entire branch from main (keeb 2026-12-01: pass 2 re-read and re-litigated
+	// unchanged UI files on a 34-line test addition). Fresh calls still cover the whole branch since the last passing review.
+	if (resumed && blockedAt && exists(dir, blockedAt)) {
+		base = blockedAt;
+		baseFrom = "review";
+	} else if (prev && exists(dir, prev)) {
 		base = prev;
 		baseFrom = "review";
 	} else {
@@ -565,11 +571,12 @@ export function scopeReview(
 	// completes (rules.ts, lastReview/upToDate), so the orchestrator can start the next task meanwhile.
 	input.cwd = dir;
 	input.toolBudget = { ...REVIEW_BUDGET };
+	// Strip caller overrides before pinning so `pinResidentModel` can enforce model-specific thinking caps (e.g. Inkling).
+	for (const k of ["context", "thinking", "tools", "skill", "usageBudget"]) delete input[k];
 	// The review runs on a model that is already loaded: it must never swap the serving group (flash-next, the agent
 	// pair and inkling are exclusive in llama-swap), so when the configured reviewer model is not loaded it runs on the
 	// session's (rules.ts, pinResidentModel).
 	const resolvedModel = pinResidentModel(input, readSettings(home), loadedModels(resident), sessionModel);
-	for (const k of ["context", "thinking", "tools", "skill", "usageBudget"]) delete input[k];
 	return { dir, snap, async: !!input.async, resolvedModel };
 }
 
@@ -656,6 +663,7 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 
 	// Static session-type tool loadout at session_start (zero KV-cache churn; `/tools all` restores all tools).
 	let initialTools: string[] | undefined;
+	let skipReview = false;
 	if (!child) {
 		pi.on("session_start", () => {
 			if (!pi.getActiveTools || !pi.setActiveTools) return undefined;
@@ -674,6 +682,13 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 					const all = pi.getAllTools?.().map((t) => t.name) ?? initialTools;
 					if (all?.length) pi.setActiveTools(all);
 				}
+			},
+		});
+		pi.registerCommand?.("skip-review", {
+			description: "Bypass the PR review gate for this session once verify is green (`/skip-review off` re-enables)",
+			handler: (args) => {
+				const arg = args.trim().toLowerCase();
+				skipReview = arg === "off" ? false : true;
 			},
 		});
 	}
@@ -755,9 +770,13 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 			dirty,
 			// The gate is about the tree, not about messages: the tree as a counted review left it may go, and so may a
 			// branch whose reviews ended BLOCK REVIEW_ROUNDS times (the PR body carries the findings; Michael decides).
+			// An explicit override (`/skip-review` or Michael saying "skip review" / "just make a PR") also opens the
+			// gate once `npm run verify` has passed since the last code edit.
 			reviewed: (dir) => {
 				const b = branch();
-				return upToDate(dir, b, runState, runText) || blockedRounds(b, dir, runState, runText) >= REVIEW_ROUNDS;
+				if (upToDate(dir, b, runState, runText) || blockedRounds(b, dir, runState, runText) >= REVIEW_ROUNDS) return true;
+				if ((skipReview || reviewOverride(b)) && (!codeChanged(dir) || !hasScript(dir, "verify") || verifiedSinceEdit(b, dir, ctx.cwd, home))) return true;
+				return false;
 			},
 			codeChanged,
 			docsChanged,

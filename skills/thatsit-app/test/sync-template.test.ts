@@ -21,10 +21,12 @@ const TEMPLATE = {
 	"scripts/kit-types.ts": "// kit types\n",
 	"knip.json": '{ "entry": [] }\n',
 	"docs/spec.md": "<!-- starter spec -->\n",
+	"src/gateway.ts": "// gateway client\n",
+	"src/tailnet-only.ts": "// tailnet-only element\n",
 	"playwright.config.ts": 'export default {\n\tworkers: process.env.CI ? 2 : "50%",\n};\n',
 	"package.json": JSON.stringify({
 		name: "app-template",
-		scripts: { test: "vitest run", pretest: "npm run kit-types", "e2e:one": "playwright test --project=desktop", lint: "knip --no-progress", guardrails: "npm run kit-types && vitest run test/guardrails.test.ts && npm run lint", verify: "npm run typecheck && npm test && npm run lint && npm run e2e" },
+		scripts: { test: "vitest run", pretest: "npm run kit-types", "kit-types": "node scripts/kit-types.ts", pretypecheck: "npm run kit-types", "e2e:one": "playwright test --project=desktop", lint: "knip --no-progress", guardrails: "npm run kit-types && vitest run test/guardrails.test.ts && npm run lint", verify: "npm run typecheck && npm test && npm run lint && npm run e2e" },
 		devDependencies: { knip: "5.88.1" },
 	}),
 };
@@ -56,8 +58,8 @@ test("copies the template's files, scripts and knip, renames the package, then r
 	const dir = app();
 	const f = runs();
 	const r = await syncTemplate(dir, f.run);
-	assert.deepEqual(r.changed, [...Object.keys(TEMPLATE).slice(0, 7), "package.json", "playwright.config.ts", "package-lock.json"]);
-	for (const file of ["AGENTS.md", "test/guardrails.test.ts", ".github/workflows/deploy.yml", "scripts/gateway-url.ts", "scripts/kit-types.ts", "knip.json", "docs/spec.md"]) {
+	assert.deepEqual(r.changed, [...Object.keys(TEMPLATE).slice(0, 9), "package.json", "playwright.config.ts", "package-lock.json"]);
+	for (const file of ["AGENTS.md", "test/guardrails.test.ts", ".github/workflows/deploy.yml", "scripts/gateway-url.ts", "scripts/kit-types.ts", "knip.json", "docs/spec.md", "src/gateway.ts", "src/tailnet-only.ts"]) {
 		assert.equal(readFileSync(join(dir, file), "utf8"), TEMPLATE[file as keyof typeof TEMPLATE], file);
 	}
 	const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
@@ -65,6 +67,8 @@ test("copies the template's files, scripts and knip, renames the package, then r
 	assert.equal(pkg.scripts.test, "vitest run --mine", "an app's own scripts are kept");
 	assert.equal(pkg.scripts.guardrails, "npm run kit-types && vitest run test/guardrails.test.ts && npm run lint");
 	assert.equal(pkg.scripts.pretest, "npm run kit-types", "tests need .kit/kit.css");
+	assert.equal(pkg.scripts["kit-types"], "node scripts/kit-types.ts");
+	assert.equal(pkg.scripts.pretypecheck, "npm run kit-types");
 	assert.equal(pkg.devDependencies.knip, "5.88.1");
 	assert.match(readFileSync(join(dir, "package.json"), "utf8"), /^\{\n  "name"/, "indentation kept");
 	assert.equal(JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")).packages[""].name, "keeb");

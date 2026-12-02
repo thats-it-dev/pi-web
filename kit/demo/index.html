@@ -13,7 +13,6 @@
 		section { padding: 18px; display: grid; gap: 14px; align-content: start; overflow-y: auto; }
 		section:not([slot]) { gap: 0; padding: 0 0 calc(40px + var(--safe-bottom)); scroll-behavior: smooth; grid-template-columns: minmax(0, 1fr); }
 		.hrow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-		.row-end { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
 		.wrap { max-width: 860px; min-width: 0; padding: 0 18px; }
 		.demo, figure.ex, pre, table, .swatches { min-width: 0; max-width: 100%; }
 		article { padding: 26px 0 10px; border-bottom: 1px solid var(--line); scroll-margin-top: 8px; }
@@ -58,44 +57,9 @@
 		.gallery button:hover { background: var(--panel); color: var(--text-primary); }
 		.gallery svg { width: 22px; height: 22px; color: var(--text-primary); }
 		.ico svg { width: 1em; height: 1em; vertical-align: -0.15em; }
-		.btn svg { width: 16px; height: 16px; }
-		.status { display: inline-flex; align-items: center; gap: 8px; }
 		tk-stats, tk-timeseries, tk-bars, tk-heatmap, tk-progress, tk-sparkline { max-width: 420px; }
 		.aside-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 0.9rem; }
 		.aside-list code { font-size: 0.8em; }
-		.form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 16px; align-items: center; }
-.form label { color: var(--text-secondary); }
-.form .hint, .form .error { grid-column: 1 / -1; margin-top: -10px; font-size: 0.85rem; }
-.form .hint { color: var(--text-muted); }
-.form .error { color: var(--accent); }
-.form input[aria-invalid="true"], .form select[aria-invalid="true"] { border-color: var(--accent); }
-.form input:not([type="checkbox"]):not([type="radio"]), .form select { width: 220px; max-width: 100%; justify-self: end; }
-.form .switch { justify-self: end; }
-.form label:has(input) { display: inline-flex; align-items: center; gap: 8px; color: var(--text-primary); }
-.form label:has(input[type="checkbox"]) { grid-column: 1 / -1; }
-.form textarea { width: 100%; grid-column: 1 / -1; }
-@media (max-width: 480px) { .form input:not([type="checkbox"]):not([type="radio"]), .form select { width: 160px; } }
-input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); width: 18px; height: 18px; margin: 0; }
-		.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 8px; }
-.card h3 { margin: 0; font-size: 1rem; font-weight: 600; }
-.card p { margin: 0; color: var(--text-secondary); }
-		.rows { display: grid; border-top: 1px solid var(--line); }
-.row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); min-height: 44px; }
-.row .text { flex: 1; min-width: 0; display: grid; }
-.row .text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .text small { color: var(--text-muted); }
-.row .actions { display: flex; gap: 2px; margin-right: -8px; }
-		.empty { display: grid; justify-items: center; gap: 10px; padding: 28px 16px; text-align: center; color: var(--text-muted); border: 1px dashed var(--line); border-radius: var(--radius); }
-.empty strong { color: var(--text-secondary); font-weight: 600; }
-.empty svg { width: 28px; height: 28px; }
-		.notice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; background: var(--panel); border-left: 3px solid var(--primary); border-radius: var(--radius); }
-.notice.alert { border-left-color: var(--accent); }
-.notice svg { width: 18px; height: 18px; flex: none; margin-top: 2px; color: var(--text-muted); }
-.notice.alert svg { color: var(--accent); }
-.notice p { margin: 0; }
-		.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 0; }
-.kv dt { color: var(--text-muted); }
-.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
 	</style>
 </head>
 <body>
@@ -146,10 +110,10 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
 				<h3>What the kit is</h3>
 				<ul class="rules">
 					<li><strong>Tokens</strong>: colours, type, shape and layout as CSS custom properties, in light and dark. Apps never write a colour, a font family or a radius of their own.</li>
-					<li><strong>Classes</strong> in <code>sharedStyles</code>: <code>.btn</code>, <code>.btn.ghost</code>, <code>.icon-btn</code>, <code>.switch</code>, <code>.seg</code>, <code>.u</code>, <code>.label</code>, <code>.badge</code>, <code>.dot</code>, <code>.sr-only</code>, and styled <code>input</code>, <code>select</code>, <code>textarea</code>.</li>
-					<li><strong>Elements</strong>: <code>tk-shell</code>, <code>tk-header</code>, <code>tk-sheet</code>, <code>tk-toasts</code>, and the charts <code>tk-stat</code>/<code>tk-stats</code>, <code>tk-sparkline</code>, <code>tk-timeseries</code>, <code>tk-bars</code>, <code>tk-heatmap</code>, <code>tk-progress</code>.</li>
-					<li><strong>Functions</strong>: <code>toast()</code>, <code>trackViewport()</code>, <code>progressFraction()</code>; <strong>icons</strong> as Lit templates.</li>
-					<li><strong>Patterns</strong> (forms, cards, rows, empty states, notices) are a few lines of CSS on the tokens, shown below with their code. Copy them into the component that needs them.</li>
+					<li><strong>Classes</strong> in <code>sharedStyles</code>: <code>.btn</code>, <code>.btn.ghost</code>, <code>.btn.danger</code>, <code>.icon-btn</code>, <code>.switch</code>, <code>.seg</code>, <code>.u</code>, <code>.label</code>, <code>.badge</code>, <code>.dot</code>, <code>.status</code>, <code>.row-end</code>, <code>.sr-only</code>, styled <code>input</code> (including range/checkbox/radio), <code>select</code>, <code>textarea</code>, <code>details</code>/<code>summary</code>, and built-in patterns (<code>.form</code>, <code>.card</code>, <code>.rows &gt; .row</code>, <code>.empty</code>, <code>.notice</code>, <code>.kv</code>).</li>
+					<li><strong>Elements</strong>: <code>tk-shell</code>, <code>tk-header</code>, <code>tk-sheet</code>, <code>tk-confirm</code>, <code>tk-tabs</code>, <code>tk-tailnet-only</code>, <code>tk-toasts</code>, and the charts <code>tk-stat</code>/<code>tk-stats</code>, <code>tk-sparkline</code>, <code>tk-timeseries</code>, <code>tk-bars</code>, <code>tk-heatmap</code>, <code>tk-progress</code>.</li>
+					<li><strong>Functions</strong>: <code>toast()</code>, <code>setTheme()</code>/<code>getTheme()</code>/<code>watchTheme()</code>, <code>trackViewport()</code>, <code>progressFraction()</code>; <strong>icons</strong> as Lit templates.</li>
+					<li><strong>Patterns</strong> (<code>.form</code>, <code>.card</code>, <code>.rows &gt; .row</code>, <code>.empty</code>, <code>.notice</code>, <code>.kv</code>) ship in <code>sharedStyles</code> (and standalone as <code>patternStyles</code>), so components get them automatically.</li>
 				</ul>
 				<p class="lead">Reference: <a class="u" href="./api.json">api.json</a> (the whole public surface), <a class="u" href="./kit.d.ts">kit.d.ts</a>, <a class="u" href="./charts.html">charts.html</a>. The API is additive-only: nothing here is renamed or removed.</p>
 			</article>
@@ -216,7 +180,7 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
 				<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;tk-shell store-key=&quot;my-app:panels&quot; nav-label=&quot;Pages&quot; aside-label=&quot;Details&quot;&gt;
   &lt;nav slot=&quot;nav&quot;&gt;...page links (class=&quot;u&quot;, class=&quot;u on&quot; for the current one)...&lt;/nav&gt;
   &lt;section slot=&quot;aside&quot;&gt;...details for the current page...&lt;/section&gt;
-  &lt;tk-header aside-badge=&quot;3&quot;&gt;&lt;h1 slot=&quot;title&quot;&gt;Inbox&lt;/h1&gt;&lt;button slot=&quot;actions&quot; class=&quot;icon-btn&quot; aria-label=&quot;New&quot;&gt;+&lt;/button&gt;&lt;/tk-header&gt;
+  &lt;tk-header aside-badge=&quot;3&quot;&gt;&lt;h1 slot=&quot;title&quot;&gt;Inbox&lt;/h1&gt;&lt;button slot=&quot;actions&quot; class=&quot;icon-btn&quot; aria-label=&quot;New&quot;&gt;${PLUS_ICON}&lt;/button&gt;&lt;/tk-header&gt;
   &lt;section&gt;...the page; this element scrolls, the document does not (&lt;html data-shell&gt;)...&lt;/section&gt;
 &lt;/tk-shell&gt;</code></pre>
 				<table><tr><th>Width</th><th>Nav</th><th>Details</th></tr>
@@ -237,12 +201,14 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
 				<h2>Buttons</h2>
 				<p class="lead">One filled button per view, ghost for the rest, icon buttons for repeated actions in rows and headers. Every icon button has an <code>aria-label</code>.</p>
 				<figure class="ex">
-<div class="demo"><div class="hrow"><button class="btn">Save</button><button class="btn ghost">Cancel</button><button class="btn" disabled>Saving…</button><button class="btn" id="btn-icon">New</button><button class="icon-btn" aria-label="Settings" data-icon="settings"></button></div>
+<div class="demo"><div class="hrow"><button class="btn">Save</button><button class="btn ghost">Cancel</button><button class="btn danger">Delete</button><button class="btn" aria-busy="true">Saving</button><button class="btn" disabled>Disabled</button><button class="btn" id="btn-icon">New</button><button class="icon-btn" aria-label="Settings" data-icon="settings"></button></div>
 					<div class="hrow"><button class="btn ghost" id="pressed" aria-pressed="true">Left-handed</button><div class="seg" role="group" aria-label="Range"><button class="on">Day</button><button>Week</button><button>Month</button></div><a class="u" href="#buttons">A link</a><a class="u on" href="#buttons">Current</a></div></div>
 <figcaption>The toggle button keeps its ghost look and flips aria-pressed; the segmented group moves .on. Both read their state to assistive tech, so no colour is needed to tell it.</figcaption>
 <pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;button class=&quot;btn&quot;&gt;Save&lt;/button&gt;
 &lt;button class=&quot;btn ghost&quot;&gt;Cancel&lt;/button&gt;
-&lt;button class=&quot;btn&quot; disabled&gt;Saving…&lt;/button&gt;
+&lt;button class=&quot;btn danger&quot;&gt;Delete&lt;/button&gt;
+&lt;button class=&quot;btn&quot; aria-busy=&quot;true&quot;&gt;Saving&lt;/button&gt;
+&lt;button class=&quot;btn&quot; disabled&gt;Disabled&lt;/button&gt;
 &lt;button class=&quot;btn&quot;&gt;${PLUS_ICON} New&lt;/button&gt;
 &lt;button class=&quot;icon-btn&quot; aria-label=&quot;Settings&quot;&gt;${SETTINGS_ICON}&lt;/button&gt;
 &lt;button class=&quot;btn ghost&quot; aria-pressed=&quot;true&quot;&gt;Left-handed&lt;/button&gt;
@@ -251,8 +217,8 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
 </figure>
 				<ul class="rules">
 					<li><code>.btn</code> text is a verb: Save, Delete, Start. Not OK, Yes, Submit.</li>
-					<li>Disabled means “not possible now”, with the reason nearby; an action that takes time keeps its label and gets a toast when done.</li>
-					<li>Destructive actions use the same filled button and plain words (“Delete”), behind a confirm sheet when the loss is real. There is no red button.</li>
+					<li>Disabled means “not possible now”, with the reason nearby; an action in progress sets <code>aria-busy="true"</code> (which adds a pulsing dot and blocks double-clicks) and gets a toast when done.</li>
+					<li>Destructive actions use <code>.btn.danger</code> with plain words (“Delete”), behind a <code>tk-confirm</code> sheet when the loss is real.</li>
 					<li>Inline icons in a <code>.btn</code> are 16px and sit before the word; an <code>.icon-btn</code> is a 36px target with a 20px icon.</li>
 				</ul>
 			</article>
@@ -264,6 +230,7 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
 <div class="demo"><div class="form phone">
 						<label for="f-level">Level</label><select id="f-level"><option>Beginner (60 bpm)</option><option>Intermediate (90 bpm)</option><option>Advanced (120 bpm)</option></select>
 						<label for="f-goal">Daily goal (min)</label><input id="f-goal" type="number" inputmode="numeric" min="5" max="120" step="5" value="20">
+						<label for="f-tempo">Tempo (bpm)</label><input id="f-tempo" type="range" min="40" max="160" step="5" value="90">
 						<label id="f-lh">Left-handed</label><button class="switch" role="switch" aria-checked="false" aria-labelledby="f-lh"></button>
 						<label id="f-sound">Sound</label><button class="switch" role="switch" aria-checked="true" aria-labelledby="f-sound"></button>
 						<label id="f-off">Sync (not available offline)</label><button class="switch" role="switch" aria-checked="false" aria-labelledby="f-off" disabled></button>
@@ -389,11 +356,10 @@ toast(&quot;Could not sync&quot;, &quot;error&quot;);      // one &lt;tk-toasts&
 				<h3>Confirm</h3>
 				<figure class="ex">
 <div class="demo"><div class="hrow"><button class="btn ghost" id="open-confirm" data-icon="trash-2">Delete board</button></div></div>
-<figcaption>The heading is the question, the body says what is lost, the filled button is the action in plain words and the ghost one keeps things as they are.</figcaption>
-<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;tk-sheet heading=&quot;Delete this board?&quot; .open=${this.confirming} @tk-close=${this.cancel}&gt;
+<figcaption>Use <code>tk-confirm</code> (built on <code>tk-sheet size="sm"</code>). The heading is the question, the body says what is lost, <code>danger</code> styles the destructive action and cancel keeps things as they are.</figcaption>
+<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;tk-confirm heading=&quot;Delete this board?&quot; action=&quot;Delete&quot; cancel=&quot;Keep it&quot; danger .open=${this.confirming} @tk-confirm=${this.remove} @tk-cancel=${this.cancel}&gt;
   &lt;p&gt;“Work” and its 3 keymaps go away. This cannot be undone.&lt;/p&gt;
-  &lt;div class=&quot;row-end&quot;&gt;&lt;button class=&quot;btn ghost&quot; @click=${this.cancel}&gt;Keep it&lt;/button&gt;&lt;button class=&quot;btn&quot; @click=${this.remove}&gt;Delete&lt;/button&gt;&lt;/div&gt;
-&lt;/tk-sheet&gt;</code></pre>
+&lt;/tk-confirm&gt;</code></pre>
 </figure>
 			</article>
 
@@ -435,6 +401,29 @@ toast(&quot;Could not sync&quot;, &quot;error&quot;);      // one &lt;tk-toasts&
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 0; }
 .kv dt { color: var(--text-muted); }
 .kv dd { margin: 0; font-variant-numeric: tabular-nums; }</code></pre>
+</figure>
+				<h3>Tabs &amp; disclosure</h3>
+				<figure class="ex">
+<div class="demo">
+					<tk-tabs id="demo-tabs" value="overview" label="Sections">
+						<button slot="tab" data-tab="overview">Overview</button>
+						<button slot="tab" data-tab="history">History</button>
+						<button slot="tab" data-tab="locked" disabled>Locked</button>
+						<div data-panel="overview"><p style="margin:0">Tab panels support arrow keys, Home/End, roving tabindex, and skip disabled tabs.</p></div>
+						<div data-panel="history"><p style="margin:0">History panel content — or omit <code>[data-panel]</code> and listen for <code>tk-tab-change</code>.</p></div>
+					</tk-tabs>
+					<details id="demo-details">
+						<summary>Advanced options</summary>
+						<p style="margin:0">Native <code>&lt;details&gt;</code> and <code>&lt;summary&gt;</code> are styled by <code>sharedStyles</code> with a rotating chevron.</p>
+					</details>
+				</div>
+<pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;tk-tabs value=&quot;overview&quot; label=&quot;Sections&quot; @tk-tab-change=${(e) =&gt; (this.tab = e.detail.value)}&gt;
+  &lt;button slot=&quot;tab&quot; data-tab=&quot;overview&quot;&gt;Overview&lt;/button&gt;
+  &lt;button slot=&quot;tab&quot; data-tab=&quot;history&quot;&gt;History&lt;/button&gt;
+  &lt;div data-panel=&quot;overview&quot;&gt;...&lt;/div&gt;
+  &lt;div data-panel=&quot;history&quot;&gt;...&lt;/div&gt;
+&lt;/tk-tabs&gt;
+&lt;details&gt;&lt;summary&gt;Advanced options&lt;/summary&gt;&lt;p&gt;...&lt;/p&gt;&lt;/details&gt;</code></pre>
 </figure>
 			</article>
 
@@ -518,7 +507,7 @@ html`&lt;span class=&quot;hint&quot;&gt;${ICONS[&quot;circle-help&quot;]} How th
 				<li><code>--sidebar-w</code> <code>--aside-w</code> <code>--safe-bottom</code> <code>--app-top</code> <code>--app-h</code></li>
 			</ul>
 			<span class="label">classes</span>
-			<ul class="aside-list"><li><code>.btn</code> <code>.btn.ghost</code> <code>.icon-btn</code> <code>.switch</code> <code>.seg</code> <code>.u</code> <code>.label</code> <code>.badge</code> <code>.dot</code> <code>.sr-only</code></li></ul>
+			<ul class="aside-list"><li><code>.btn</code> <code>.btn.ghost</code> <code>.icon-btn</code> <code>.switch</code> <code>.seg</code> <code>.u</code> <code>.label</code> <code>.badge</code> <code>.dot</code> <code>.status</code> <code>.row-end</code> <code>.sr-only</code></li></ul>
 			<span class="label">files</span>
 			<ul class="aside-list"><li><a class="u" href="./kit.css">kit.css</a> · <a class="u" href="./kit.js">kit.js</a> · <a class="u" href="./lit.js">lit.js</a> · <a class="u" href="./theme-init.js">theme-init.js</a> · <a class="u" href="./api.json">api.json</a></li></ul>
 			<button class="btn ghost" id="open-sheet-2">Open sheet</button>
@@ -543,14 +532,13 @@ html`&lt;span class=&quot;hint&quot;&gt;${ICONS[&quot;circle-help&quot;]} How th
 			<label id="s-sound">Sound</label><button class="switch" role="switch" aria-checked="true" aria-labelledby="s-sound"></button>
 		</div>
 	</tk-sheet>
-	<tk-sheet id="confirm" heading="Delete this board?">
+	<tk-confirm id="confirm" heading="Delete this board?" action="Delete" cancel="Keep it" danger>
 		<p>“Work” and its 3 keymaps go away. This cannot be undone.</p>
-		<div class="row-end"><button class="btn ghost" data-close>Keep it</button><button class="btn" id="confirm-delete">Delete</button></div>
-	</tk-sheet>
+	</tk-confirm>
 	<tk-toasts></tk-toasts>
 	<script type="module">
 		import { render } from "./lit.js";
-		import { toast, sharedStyles, ICONS, SUN_ICON, MOON_ICON, PLUS_ICON, COPY_ICON } from "./kit.js";
+		import { toast, setTheme, sharedStyles, ICONS, SUN_ICON, MOON_ICON, PLUS_ICON, COPY_ICON } from "./kit.js";
 		// Light DOM doesn't get sharedStyles otherwise, so .btn/.seg/.switch would be unstyled.
 		document.adoptedStyleSheets = [...document.adoptedStyleSheets, sharedStyles.styleSheet];
 
@@ -565,24 +553,24 @@ html`&lt;span class=&quot;hint&quot;&gt;${ICONS[&quot;circle-help&quot;]} How th
 		iconInto(document.getElementById("btn-icon"), PLUS_ICON);
 		for (const b of document.querySelectorAll("pre .copy")) render(COPY_ICON, b);
 
-		// Theme: the header action flips light/dark and stores it under theme-init's default key.
+		// Theme: the header action flips light/dark via setTheme (updates data-theme, theme-color meta, and localStorage).
 		const theme = document.getElementById("theme");
 		const paintTheme = () => render(document.documentElement.dataset.theme === "dark" ? SUN_ICON : MOON_ICON, theme);
 		theme.addEventListener("click", () => {
 			const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-			document.documentElement.dataset.theme = next;
-			try { localStorage.setItem("thatsit:theme", next); } catch {}
+			setTheme(next);
 			paintTheme();
 		});
 		paintTheme();
 
-		// Sheets.
+		// Sheets & confirm.
 		const sheet = (id) => document.getElementById(id);
 		const opens = { "open-sheet": "sheet", "open-sheet-2": "sheet", "open-settings": "settings", "open-confirm": "confirm" };
 		for (const [btn, id] of Object.entries(opens)) document.getElementById(btn)?.addEventListener("click", () => (sheet(id).open = true));
 		for (const s of document.querySelectorAll("tk-sheet")) s.addEventListener("tk-close", () => (s.open = false));
-		for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => (b.closest("tk-sheet").open = false));
-		document.getElementById("confirm-delete").addEventListener("click", () => { sheet("confirm").open = false; toast("Board deleted"); });
+		const confirmEl = sheet("confirm");
+		confirmEl.addEventListener("tk-cancel", () => (confirmEl.open = false));
+		confirmEl.addEventListener("tk-confirm", () => { confirmEl.open = false; toast("Board deleted"); });
 
 		// Toasts, switches, the pressed button.
 		document.getElementById("show-toast").addEventListener("click", () => toast("Saved"));

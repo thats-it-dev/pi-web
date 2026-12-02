@@ -209,9 +209,9 @@ export class TkShell extends LitElement {
 		document.addEventListener("tk-sheet-toggle", this.onSheet);
 		window.addEventListener("keydown", this.onKeyCapture, true);
 		document.addEventListener("keydown", this.onKey);
-		// Sheets already open (open is reflected) before this shell connected; nothing tracked earlier carries over.
+		// Sheets already open (open is reflected) before this shell connected, including inside open shadow roots.
 		this.openSheets.clear();
-		for (const sh of document.querySelectorAll("tk-sheet[open]")) this.openSheets.add(sh);
+		for (const sh of findOpenSheets(document)) this.openSheets.add(sh);
 		this.countSheets();
 		this.phoneMq.addEventListener("change", this.onMode);
 		this.wideMq.addEventListener("change", this.onMode);
@@ -543,6 +543,19 @@ function deepActiveElement(): Element | null {
 	let a = document.activeElement;
 	while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
 	return a;
+}
+
+// Finds every open tk-sheet in the document, walking open shadow roots.
+function findOpenSheets(root: Document | ShadowRoot | Element): Element[] {
+	const out: Element[] = [];
+	const walk = (node: Document | ShadowRoot | Element) => {
+		for (const el of node.querySelectorAll("*")) {
+			if (el.tagName === "TK-SHEET" && el.hasAttribute("open")) out.push(el);
+			if (el.shadowRoot) walk(el.shadowRoot);
+		}
+	};
+	walk(root);
+	return out;
 }
 
 // The panel named by a tk-*-panel event, or null when the detail is missing or names no panel.

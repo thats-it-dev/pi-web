@@ -54,6 +54,7 @@ export class TkTimeseries extends ChartBase {
 		goal: { converter: optionalNumber },
 		goalLabel: { attribute: "goal-label" },
 		height: { type: Number },
+		hiddenSeries: { state: true },
 	};
 	declare x: string;
 	declare y: string;
@@ -64,6 +65,7 @@ export class TkTimeseries extends ChartBase {
 	declare goal: number | undefined;
 	declare goalLabel: string;
 	declare height: number;
+	declare private hiddenSeries: Set<string>;
 
 	static styles = [
 		ChartBase.styles,
@@ -84,6 +86,15 @@ export class TkTimeseries extends ChartBase {
 			.dates { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 12px; line-height: 1.3; color: var(--text-secondary); }
 			.legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 12px; line-height: 1.3; color: var(--text-secondary); }
 			.legend span { display: inline-flex; align-items: center; gap: 4px; }
+			.leg-btn {
+				display: inline-flex; align-items: center; gap: 4px;
+				padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: 4px;
+				background: transparent; color: inherit; font: inherit; font-size: 12px; line-height: 1.3;
+				cursor: pointer; transition: opacity 0.12s, background 0.12s;
+			}
+			.leg-btn:hover { background: var(--hover-bg); }
+			.leg-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+			.leg-btn.off { opacity: 0.45; text-decoration: line-through; }
 			.sw { display: inline-block; width: 12px; height: 2px; border-radius: 1px; background: var(--c); flex: none; }
 			.sw.wash { height: 8px; }
 			.readout { font-size: 12px; } /* spec allows 12-13px; two labelled series fit a 300px aside at 12 */
@@ -116,12 +127,14 @@ export class TkTimeseries extends ChartBase {
 		this.goal = undefined;
 		this.goalLabel = "goal";
 		this.height = DEFAULT_HEIGHT;
+		this.hiddenSeries = new Set();
 	}
 
 	connectedCallback(): void {
 		super.connectedCallback();
 		// Tick labels are measured with the body font; re-measure once web fonts have loaded.
 		document.fonts?.ready.then(() => {
+			if (!this.isConnected) return;
 			this.fontsLoaded = true;
 			this.requestUpdate();
 		});
@@ -137,6 +150,12 @@ export class TkTimeseries extends ChartBase {
 			const list: TimeseriesSeries[] = this.series?.length ? this.series : this.y ? [{ y: this.y, label: "", defined: this.defined }] : [];
 			if (list.length > MAX_SERIES) console.warn(`tk-timeseries: at most ${MAX_SERIES} series are drawn; ignoring ${list.length - MAX_SERIES} more`);
 			this.lines = list.slice(0, MAX_SERIES).map((s, i) => ({ ...s, cls: `s${i + 1}` }));
+			if (this.hiddenSeries.size > 0) {
+				const valid = new Set(this.lines.map((s) => s.y));
+				const kept = new Set([...this.hiddenSeries].filter((k) => valid.has(k)));
+				if (kept.size >= this.lines.length) kept.clear();
+				if (kept.size !== this.hiddenSeries.size) this.hiddenSeries = kept;
+			}
 		}
 		if (changed.has("data") || changed.has("x") || changed.has("y") || changed.has("series")) {
 			const rows = this.data ?? [];
@@ -174,9 +193,26 @@ export class TkTimeseries extends ChartBase {
 		return typeof g === "number" && Number.isFinite(g) ? g : undefined;
 	}
 
-	/** Latest slot where any series has a value (the rest state), or the last slot. */
+	private visibleLines(): Line[] {
+		const visible = this.lines.filter((s) => !this.hiddenSeries.has(s.y));
+		return visible.length > 0 ? visible : this.lines;
+	}
+
+	private toggleSeries(y: string): void {
+		const next = new Set(this.hiddenSeries);
+		if (next.has(y)) {
+			next.delete(y);
+		} else {
+			if (this.visibleLines().length <= 1) return;
+			next.add(y);
+		}
+		this.hiddenSeries = next;
+	}
+
+	/** Latest slot where any visible series has a value (the rest state), or the last slot. */
 	private latest(): number {
-		for (let i = this.days.length - 1; i >= 0; i--) if (this.lines.some((s) => this.value(s, i) !== null)) return i;
+		const vis = this.visibleLines();
+		for (let i = this.days.length - 1; i >= 0; i--) if (vis.some((s) => this.value(s, i) !== null)) return i;
 		return this.days.length - 1;
 	}
 
@@ -197,20 +233,22 @@ export class TkTimeseries extends ChartBase {
 	protected readoutText(i: number | null): string {
 		const at = i ?? this.restIndex;
 		if (at < 0) return "";
+		const vis = this.visibleLines();
 		const multi = this.lines.length > 1;
-		const parts = this.lines.map((s) => (multi ? `${s.label} ${this.fmt(this.value(s, at))}` : this.fmt(this.value(s, at))));
+		const parts = vis.map((s) => (multi ? `${s.label} ${this.fmt(this.value(s, at))}` : this.fmt(this.value(s, at))));
 		return [formatDay(this.days[at]), ...parts].join(" · ");
 	}
 
 	protected readoutContent(i: number | null): unknown {
 		const at = i ?? this.restIndex;
 		if (at < 0) return "";
+		const vis = this.visibleLines();
 		const multi = this.lines.length > 1;
 		// Room is tight in a 300px aside: with several series and the default format, the unit is
 		// written once, after the last value. The live region keeps the full text (readoutText).
 		const shortUnit = multi && !this.format && !!this.unit;
 		let last = -1;
-		this.lines.forEach((s, k) => {
+		vis.forEach((s, k) => {
 			if (this.value(s, at) !== null) last = k;
 		});
 		const val = (s: TimeseriesSeries, k: number) => {
@@ -218,7 +256,7 @@ export class TkTimeseries extends ChartBase {
 			if (!shortUnit || v === null) return this.fmt(v);
 			return k === last ? `${compact(v)} ${this.unit}` : compact(v);
 		};
-		return html`${formatDay(this.days[at])}${this.lines.map(
+		return html`${formatDay(this.days[at])}${vis.map(
 			(s, k) => html` · ${multi ? html`<span class="sw ${s.cls}"></span>${s.label} ` : nothing}<b>${val(s, k)}</b>`,
 		)}`;
 	}
@@ -315,7 +353,9 @@ export class TkTimeseries extends ChartBase {
 		const goal = this.goalValue();
 
 		const all: number[] = [];
-		const values = this.lines.map((s) => this.days.map((_, i) => this.value(s, i)));
+		const values = this.lines.map((s) =>
+			this.hiddenSeries.has(s.y) ? this.days.map(() => null) : this.days.map((_, i) => this.value(s, i)),
+		);
 		for (const vs of values) for (const v of vs) if (v !== null) all.push(v);
 		const [d0, d1] = seriesDomain(all, goal);
 		const ticks = this.gridTicks(d0, d1);
@@ -331,11 +371,22 @@ export class TkTimeseries extends ChartBase {
 
 		const pts: Pt[][] = values.map((vs) => vs.map((v, i) => (v === null ? null : { x: centres[i], y: y(v) })));
 		const band = this.bandSeries();
-		const bandPath = band ? areaPath(pts[this.lines.indexOf(band[0])], pts[this.lines.indexOf(band[1])]) : "";
+		const bandVisible = band && !this.hiddenSeries.has(band[0].y) && !this.hiddenSeries.has(band[1].y);
+		const bandPath = bandVisible ? areaPath(pts[this.lines.indexOf(band[0])], pts[this.lines.indexOf(band[1])]) : "";
 
-		// Latest defined point of series 1 gets the end marker.
-		let end: { x: number; y: number } | null = null;
-		for (let i = n - 1; i >= 0 && !end; i--) end = pts[0][i];
+		// Latest defined point of each visible series gets an end marker.
+		const ends: { cls: string; yKey: string; x: number; y: number }[] = [];
+		for (let k = 0; k < this.lines.length; k++) {
+			const s = this.lines[k];
+			if (this.hiddenSeries.has(s.y)) continue;
+			for (let i = n - 1; i >= 0; i--) {
+				const p = pts[k][i];
+				if (p) {
+					ends.push({ cls: s.cls, yKey: s.y, x: p.x, y: p.y });
+					break;
+				}
+			}
+		}
 
 		const gy = goal === undefined ? 0 : Math.round(y(goal)) + 0.5;
 		// Goal label sits just above the line, or below it when there's no room above.
@@ -351,9 +402,13 @@ export class TkTimeseries extends ChartBase {
 				? svg`<line class="goal" x1="0" x2=${pw} y1=${gy} y2=${gy}></line>`
 				: nothing}`;
 		// The goal label goes over the lines: its surface-colored halo keeps it legible where they cross.
-		const front = svg`${this.lines.map((s, k) => svg`<path class="line ${s.cls}" data-y=${s.y} d=${linePath(pts[k])}></path>${isolated(pts[k]).map((p) => svg`<circle class="dot ${s.cls}" cx=${p.x} cy=${p.y} r="2"></circle>`)}`)}
+		const front = svg`${this.lines.map((s, k) =>
+			this.hiddenSeries.has(s.y)
+				? nothing
+				: svg`<path class="line ${s.cls}" data-y=${s.y} d=${linePath(pts[k])}></path>${isolated(pts[k]).map((p) => svg`<circle class="dot ${s.cls}" cx=${p.x} cy=${p.y} r="2"></circle>`)}`,
+		)}
 			${goal !== undefined ? svg`<text class="goal-label" x="0" y=${goalLabelY}>${this.goalLabel} ${compact(goal)}</text>` : nothing}
-			${end ? svg`<circle class="end s1" cx=${end.x} cy=${end.y} r="4"></circle>` : nothing}`;
+			${ends.map((e) => svg`<circle class="end ${e.cls}" data-y=${e.yKey} cx=${e.x} cy=${e.y} r="4"></circle>`)}`;
 		return { w, h, centres, pts, back, front };
 	}
 
@@ -384,7 +439,16 @@ export class TkTimeseries extends ChartBase {
 		const band = this.bandSeries();
 		if (this.lines.length < 2 && !band) return nothing;
 		return html`<div class="legend" part="legend">
-			${this.lines.map((s) => html`<span><i class="sw ${s.cls}"></i>${s.label}</span>`)}
+			${this.lines.map((s) => {
+				const off = this.hiddenSeries.has(s.y);
+				return html`<button
+					type="button"
+					class="leg-btn ${off ? "off" : ""}"
+					data-y=${s.y}
+					aria-pressed=${off ? "false" : "true"}
+					@click=${() => this.toggleSeries(s.y)}
+				><i class="sw ${s.cls}"></i>${s.label}</button>`;
+			})}
 			${band && this.bandLabel ? html`<span><i class="sw wash" style=${`background:${this.bandFill(band)}`}></i>${this.bandLabel}</span>` : nothing}
 		</div>`;
 	}

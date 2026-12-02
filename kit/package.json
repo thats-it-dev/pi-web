@@ -12,6 +12,7 @@
 		"test": "vitest run",
 		"typecheck": "tsc -p tsconfig.json",
 		"build": "node scripts/build.ts",
+		"gen-icons": "node scripts/gen-icons.ts",
 		"e2e": "playwright test -c playwright.config.ts",
 		"check-api": "node scripts/check-api.ts https://kit.thatsit.app"
 	},
@@ -22,8 +23,9 @@
 	"devDependencies": {
 		"@playwright/test": "1.64.0",
 		"@types/node": "26.6.5",
+		"lucide-static": "1.85.0",
 		"typescript": "5.9.3",
-		"vitest": "5.0.3",
-		"vite": "8.3.4"
+		"vite": "8.3.4",
+		"vitest": "5.0.3"
 	}
 }

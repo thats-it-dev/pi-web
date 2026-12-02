@@ -17,11 +17,16 @@ test("stepIndex: Escape returns to rest", () => {
 	expect(stepIndex(2, "Escape", 5)).toBe(null);
 });
 
-test("stepIndex: up/down step by vstep, unhandled without it", () => {
+test("stepIndex: up/down step by vstep, left/right step by hstep", () => {
 	expect(stepIndex(10, "ArrowUp", 20, 7)).toBe(3);
 	expect(stepIndex(10, "ArrowDown", 20, 7)).toBe(17);
 	expect(stepIndex(10, "ArrowUp", 20)).toBeUndefined();
 	expect(stepIndex(10, "ArrowDown", 20)).toBeUndefined();
+	// Column-major heatmap: Left/Right move a week (7), Up/Down move a day (1).
+	expect(stepIndex(10, "ArrowLeft", 20, 1, 7)).toBe(3);
+	expect(stepIndex(10, "ArrowRight", 20, 1, 7)).toBe(17);
+	expect(stepIndex(10, "ArrowUp", 20, 1, 7)).toBe(9);
+	expect(stepIndex(10, "ArrowDown", 20, 1, 7)).toBe(11);
 });
 
 test("stepIndex: other keys are not handled", () => {
