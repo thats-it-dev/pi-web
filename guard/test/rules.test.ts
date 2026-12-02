@@ -1243,7 +1243,7 @@ test("the screen comparison counts a kit pattern built by hand as a difference",
 
 // --- a resumed reviewer run counts (keeb 2026-11-22: two resumes of the reviewer never opened the PR gate) ---
 
-import { configuredAgentModel, pinResidentModel, reviewRun } from "../rules.ts";
+import { configuredAgentModel, configuredAgentThinking, pinResidentModel, reviewOverride, reviewRun } from "../rules.ts";
 
 test("asyncRunId reads the revived run id from a resume result too", () => {
 	assert.equal(asyncRunId("Revived async subagent from cc9f4fa1-512a-4c15-af79-d46c5f28d737.\nRevived run: 9c6caaf0-e517-4e2d-a64d-ab940e80dac3\nAgent: reviewer"), "9c6caaf0-e517-4e2d-a64d-ab940e80dac3");
@@ -1762,4 +1762,44 @@ test("promptDigest records toolsHash and toolsChars", () => {
 	assert.equal(d.tools, 1);
 	assert.match(d.toolsHash, /^[0-9a-f]{10}$/);
 	assert.ok(d.toolsChars > 0);
+});
+
+test("pinResidentModel caps thinking to medium on Inkling reviewers and xhigh agents", () => {
+	const settings = { subagents: { agentOverrides: { reviewer: { model: "spark/qwen3.8-flash-next", thinking: "high" }, worker: { model: "spark/qwen3.8-flash-next", thinking: "high" }, deep: { thinking: "xhigh" } } } };
+	assert.equal(configuredAgentThinking(settings, "reviewer"), "high");
+	const rev: Record<string, unknown> = { agent: "reviewer" };
+	pinResidentModel(rev, settings, ["inkling-2-mini"], "spark/inkling-2-mini");
+	assert.equal(rev.model, "spark/inkling-2-mini");
+	assert.equal(rev.thinking, "medium", "Inkling reviewer is capped to medium");
+	const worker: Record<string, unknown> = { agent: "worker" };
+	pinResidentModel(worker, settings, ["inkling-2-mini"], "spark/inkling-2-mini");
+	assert.equal(worker.thinking, undefined, "worker at high stays unchanged");
+	const deep: Record<string, unknown> = { agent: "deep" };
+	pinResidentModel(deep, settings, ["inkling-2-mini"], "spark/inkling-2-mini");
+	assert.equal(deep.thinking, "medium", "xhigh configured agent on Inkling is capped to medium");
+	const flashRev: Record<string, unknown> = { agent: "reviewer" };
+	pinResidentModel(flashRev, settings, ["qwen3.8-flash-next"], "spark/flash-auto");
+	assert.equal(flashRev.thinking, undefined, "non-Inkling reviewer keeps configured thinking");
+});
+
+test("reviewOverride detects explicit user skip-review / just-make-a-PR orders and ignores negations or earlier messages", () => {
+	const u = (text: string) => ({ type: "message", message: { role: "user", content: text } });
+	assert.equal(reviewOverride([u("You're spiraling. The fix is correct just make a PR")]), true);
+	assert.equal(reviewOverride([u("skip review and open the PR")]), true);
+	assert.equal(reviewOverride([u("open the PR now")]), true);
+	assert.equal(reviewOverride([u("don't skip the review")]), false);
+	assert.equal(reviewOverride([u("just make a PR"), u("actually check the tests first")]), false);
+	assert.equal(reviewOverride([u("ship it")]), false);
+});
+
+test("reviewHeader kit rules downgrade out-of-scope parent stacking constraints to P2 note", () => {
+	const h = reviewHeader({
+		dir: "/home/m/workspace/apps/keeb",
+		base: "12345678",
+		baseFrom: "main",
+		diffPath: "/tmp/keeb-review.diff",
+		files: [{ path: "src/ui/delete-pairing-dialog.ts", added: "10", removed: "5" }],
+		kit: "## Style rules\n- Use `tk-sheet`.",
+	});
+	assert.match(h, /`showModal\(\)` `<dialog>`[\s\S]*P2 note, never a P1\/BLOCK/);
 });
