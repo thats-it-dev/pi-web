@@ -736,7 +736,7 @@ export function configuredAgentThinking(settings: unknown, agent: string): strin
 export function pinResidentModel(input: Record<string, unknown>, settings: unknown, loaded: string[], sessionModel: string | undefined): string | undefined {
 	const bare = (m: string) => m.replace(/^spark\//, "");
 	const capThinking = (resolved: string | undefined): string | undefined => {
-		if (!resolved || !/\binkling\b/i.test(bare(resolved))) return resolved;
+		if (!resolved || !/\b(?:inkling|caveling)\b/i.test(bare(resolved))) return resolved;
 		const agent = typeof input.agent === "string" ? input.agent : undefined;
 		const configured = agent ? configuredAgentThinking(settings, agent) : undefined;
 		if (agent === "reviewer" || configured === "xhigh" || input.thinking === "xhigh") input.thinking = "medium";
