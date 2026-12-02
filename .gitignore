@@ -7,3 +7,4 @@ playwright-report
 .claude/worktrees/
 bench/prompts/
 bench/results/
+kit/evals/results/

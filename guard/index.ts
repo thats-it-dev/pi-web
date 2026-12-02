@@ -622,15 +622,19 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 	// Kit patterns already handed to each app this session (again after a compaction), and the design system page they
 	// come from: kit/demo/index.html in this repo, read once; the live page is the same file deployed.
 	const handed = new Map<string, Set<string>>();
-	// A repo outside apps whose index.html loads the kit: checked once per repo per session.
+	// A repo outside apps whose index.html or package.json loads the kit (CDN or @thatsit/kit): checked once per repo per session.
 	const kitRepos = new Map<string, boolean>();
 	const kitRepo = (dir: string): boolean => {
 		let is = kitRepos.get(dir);
 		if (is === undefined) {
-			try {
-				is = kitLoaded(readFileSync(join(dir, "index.html"), "utf8"));
-			} catch {
-				is = false;
+			is = false;
+			for (const probe of ["index.html", "package.json", join("app", "package.json")]) {
+				try {
+					if (kitLoaded(readFileSync(join(dir, probe), "utf8"))) {
+						is = true;
+						break;
+					}
+				} catch {}
 			}
 			kitRepos.set(dir, is);
 		}
@@ -849,11 +853,11 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 					: editsArr.length
 						? editsArr.map((e) => String(e?.newText ?? "")).join("\n")
 						: String(event.input.newText ?? "");
-			// Any other repo under ~/workspace gets the handover once its page or this edit loads the kit from the CDN.
+			// Any other repo under ~/workspace gets the handover once its page, package.json or this edit loads the kit (skip kit/ itself).
 			const kitDir = inApp ?? (kitLoaded(text) || kitRepo(scope) ? scope : undefined);
 			const abs = absPath(event.input.path, ctx.cwd, home);
 			const rel = kitDir && abs.startsWith(`${kitDir}/`) ? abs.slice(kitDir.length + 1) : /\/(src\/.+|index\.html|public\/.+)$/.exec(abs)?.[1];
-			const ui = rel && (inApp ? uiFile(rel) : /\.(?:ts|js|css|html)$/.test(rel) && !/^(?:node_modules|dist|test)\//.test(rel));
+			const ui = rel && (inApp ? uiFile(rel) : /\.(?:ts|js|css|html)$/.test(rel) && !/^(?:node_modules|dist|test|kit|guard|skills)\//.test(rel));
 			if (kitDir && rel && ui) {
 				const seen = handed.get(kitDir) ?? new Set<string>();
 				const ids = kitPatternIds(rel, text).filter((id) => !seen.has(id));

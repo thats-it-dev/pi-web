@@ -6,13 +6,16 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./kit.css": "./src/kit.css",
-		"./theme-init.js": "./src/theme-init.js"
+		"./theme-init.js": "./src/theme-init.js",
+		"./lint": "./lint/index.ts"
 	},
 	"scripts": {
 		"test": "vitest run",
 		"typecheck": "tsc -p tsconfig.json",
 		"build": "node scripts/build.ts",
 		"gen-icons": "node scripts/gen-icons.ts",
+		"lint-kit": "node scripts/lint.ts",
+		"evals": "node evals/run.ts",
 		"e2e": "playwright test -c playwright.config.ts",
 		"check-api": "node scripts/check-api.ts https://kit.thatsit.app"
 	},

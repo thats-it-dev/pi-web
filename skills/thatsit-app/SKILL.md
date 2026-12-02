@@ -118,14 +118,10 @@ test("add one increases the count", async ({ page }) => {
 
 ## Style rules
 
-- Import Lit only from `https://kit.thatsit.app/lit.js` and the kit only from `https://kit.thatsit.app/kit.js`. Never `from "lit"`.
-  The design system is https://kit.thatsit.app/ (local copy at `~/workspace/pi-web/kit/demo/index.html`): pi-guard automatically hands over matching kit patterns when you edit a UI file — no web fetch needed; read the local file only if you need another pattern.
-- Use only kit components: `tk-sheet` (`heading`, `.open`, `@tk-close`; settings dialogs and confirms are a sheet with the page's `.form` pattern), `tk-toasts` (shows
-  `toast("msg")`), `tk-shell` + `tk-header` for nav apps (`nav` and `aside` slots are the side panels, never hand-built; kit README "Side panels"), `tk-progress` for a goal bar, plus the template's `tk-tailnet-only` (`src/tailnet-only.ts`) for gateway apps. Numbers and charts: `tk-stats`/`tk-stat`, `tk-sparkline`, `tk-timeseries`, `tk-bars`, `tk-heatmap` (kit README "Charts"; rows go in `.data`, and `x`/`y`/`label`/`value` on charts name row fields, not text). Never hand-build chart SVG, canvas or progress bars, never use d3, never pick chart colors.
-- Use only `sharedStyles` classes: `.btn`, `.btn.ghost`, `.icon-btn` (36px, with `aria-label`), `.switch` (`<button class="switch" role="switch" aria-checked>`), `.seg` (button group, `.on` for the
-  selected one), `.u` (underlined link, `.on`), `.label`, `.dot`, `.badge`, `.status`, `.row-end`, `.sr-only`, and plain `input`, `textarea`, `select`. Icons come from the kit (`SETTINGS_ICON`, `TRASH_ICON`, `PENCIL_ICON`, `PLUS_ICON`, `X_ICON`, …, `ICONS[name]`), never pasted SVG.
-- Colors and fonts come only from kit tokens (the page lists all of them; there is no `--tk-*` colour): `var(--bg)`, `var(--panel)`, `var(--text-primary)`, `var(--text-muted)`,
-  `var(--primary)`, `var(--accent)`, `var(--border-color)`, `var(--line)`, `var(--radius)`. No hex colors, `font-family` or `border-radius` values in app code.
+- Full kit UI guide: `~/.pi/agent/skills/thatsit-kit/SKILL.md` and https://kit.thatsit.app/ (`~/workspace/pi-web/kit/demo/index.html`). Import Lit only from `https://kit.thatsit.app/lit.js` and the kit only from `https://kit.thatsit.app/kit.js`. Never `from "lit"`.
+- Use only kit components: `tk-sheet` (`size="sm"|"md"|"lg"`, `heading`, `.open`, `@tk-close` with `.form` for settings), `tk-confirm` (`danger` for destructive confirms), `tk-tabs`, `tk-toasts` + `toast("msg")` for ALL transient alerts/results ("goal reached", "copied", errors — never inserted inline text), `tk-shell` + `tk-header` (omit `aside-badge` unless showing a real count, never `"•"`), `tk-progress` (`@tk-goal-reached` → `toast()`), `tk-tailnet-only`. Charts: `tk-stats`/`tk-stat`, `tk-sparkline`, `tk-timeseries`, `tk-bars`, `tk-heatmap` (`.data = rows`; never hand-build SVG/canvas/d3 charts or pick chart colors).
+- `sharedStyles` ships `.form`, `.card`, `.rows > .row`, `.empty`, `.notice`, `.kv`, `.btn`, `.btn.ghost`, `.btn.danger`, `.icon-btn` (36px, `aria-label`), `.switch` (`role="switch" aria-checked`), `.seg`, `.u`, `.label`, `.dot`, `.badge`, `.status`, `.row-end`, `.sr-only`, `<details>`, and 16px inputs/selects. Never copy/re-declare or collide with these classes. Icons come from kit (`SETTINGS_ICON`, `TRASH_ICON`, …, `ICONS[name]`), never pasted SVG or `☰`.
+- Only kit tokens (`--bg`, `--panel`, `--surface`, `--text-primary`, `--text-secondary`, `--text-muted`, `--primary`, `--accent`, `--success`, `--border-color`, `--line`, `--radius`, `--font-*`; no `--tk-*` colors). No hex colors, `font-family` literals, or `border-radius` values; never `--bg` text on `--primary`, never `aria-live` on keystrokes.
 
 ## When something fails
 

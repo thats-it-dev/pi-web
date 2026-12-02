@@ -1575,18 +1575,21 @@ test("kitPatterns reads the design system page into patterns keyed by article an
 	assert.equal(p[2].code[0].text, '<tk-sheet heading="Settings"></tk-sheet>');
 	// The real page parses, and every pattern the guard hands out is on it with code.
 	const real = kitPatterns(readFileSync(new URL("../../kit/demo/index.html", import.meta.url), "utf8"));
-	for (const id of ["buttons", "forms", "forms/pattern-css", "feedback/toasts", "feedback/status", "feedback/notices", "feedback/progress", "feedback/empty-and-loading-states", "overlays/settings-dialog", "overlays/confirm", "lists", "lists/cards", "data", "icons"]) {
+	for (const id of ["buttons", "forms", "feedback/toasts", "feedback/status", "feedback/notices", "feedback/progress", "feedback/empty-and-loading-states", "overlays/settings-dialog", "overlays/confirm", "lists", "lists/cards", "lists/tabs-and-disclosure", "data", "icons"]) {
 		assert.ok(real.some((x) => x.id === id && x.code.length), id);
 	}
+	assert.ok(!real.some((x) => x.id === "forms/pattern-css"), "stale CSS copy pattern is gone");
 	assert.ok(real.find((x) => x.id === "overlays/settings-dialog")!.code[0].text.startsWith('<tk-sheet heading="Settings"'));
 });
 
 test("kitPatternIds picks the patterns an edit touches, in the page's order", () => {
-	assert.deepEqual(kitPatternIds("src/ui/settings-dialog.ts", 'html`<dialog class="settings"><div class="form"><label>Goal</label><input></div></dialog>`'), ["forms", "forms/pattern-css", "overlays/settings-dialog", "overlays/confirm"]);
+	assert.deepEqual(kitPatternIds("src/ui/settings-dialog.ts", 'html`<dialog class="settings"><div class="form"><label>Goal</label><input></div></dialog>`'), ["forms", "overlays/settings-dialog", "overlays/confirm"]);
 	assert.deepEqual(kitPatternIds("src/ui/icons.ts", 'export const EYE = svg`<path d="M2 12s3-7 10-7"/>`'), ["buttons", "icons"]);
 	assert.deepEqual(kitPatternIds("src/ui/boards.ts", 'html`<div class="rows">${rows.map((r) => html`<div class="row"><button class="icon-btn" aria-label="x">${PENCIL_ICON}</button></div>`)}</div>`'), ["buttons", "lists", "lists/cards", "icons"]);
 	assert.deepEqual(kitPatternIds("src/ui/insights.ts", "const chart = d3.select(svg)"), ["data"]);
 	assert.deepEqual(kitPatternIds("src/ui/app-main.ts", 'toast("saved"); html`<div class="empty">nothing yet</div>`'), ["feedback/toasts", "feedback/empty-and-loading-states"]);
+	assert.deepEqual(kitPatternIds("src/ui/banner.ts", 'html`<div class="done">goal reached</div>`'), ["feedback/toasts"]);
+	assert.deepEqual(kitPatternIds("src/ui/aside.ts", 'html`<tk-tabs value="a"></tk-tabs>`'), ["lists/tabs-and-disclosure"]);
 	assert.deepEqual(kitPatternIds("src/lesson/ladder.ts", "export function next(stats: StatMap) { return 1; }"), []);
 	assert.deepEqual(kitPatternIds("src/ui/app-styles.ts", ".row { gap: 4px }"), ["lists", "lists/cards"]);
 	// A page bootstrapping on the kit, and a Lit element: the start and layout sections.
@@ -1603,6 +1606,13 @@ test("kitDepartures names what an edit builds by hand", () => {
 	assert.match(d[3], /font-family/);
 	assert.match(d[4], /border-radius/);
 	assert.deepEqual(kitDepartures('html`<tk-sheet heading="Settings"><div class="form"><a href="#f-level">x</a></div></tk-sheet>` + css`.x { border-radius: var(--radius); color: var(--primary); }`'), []);
+	const extra = kitDepartures('html`<tk-header aside-badge="•"></tk-header><button>☰</button><div>goal reached</div>` + css`.dot.root { background: var(--primary); color: var(--bg); } select { font-size: 13px; }`');
+	assert.ok(extra.some((s) => /goal reached/.test(s)), "flags inline goal reached");
+	assert.ok(extra.some((s) => /aside-badge/.test(s)), "flags bullet aside-badge");
+	assert.ok(extra.some((s) => /☰/.test(s)), "flags raw hamburger");
+	assert.ok(extra.some((s) => /\.dot/.test(s)), "flags reserved kit class collision");
+	assert.ok(extra.some((s) => /1\.7:1/.test(s)), "flags primary/bg light-mode contrast");
+	assert.ok(extra.some((s) => /16px/.test(s)), "flags iOS input zoom");
 });
 
 test("kitPatternNote carries the departures first, then each pattern's code", () => {
