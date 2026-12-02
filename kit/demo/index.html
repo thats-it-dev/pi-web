@@ -110,7 +110,7 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
 				<h3>What the kit is</h3>
 				<ul class="rules">
 					<li><strong>Tokens</strong>: colours, type, shape and layout as CSS custom properties, in light and dark. Apps never write a colour, a font family or a radius of their own.</li>
-					<li><strong>Classes</strong> in <code>sharedStyles</code>: <code>.btn</code>, <code>.btn.ghost</code>, <code>.btn.danger</code>, <code>.icon-btn</code>, <code>.switch</code>, <code>.seg</code>, <code>.u</code>, <code>.label</code>, <code>.badge</code>, <code>.dot</code>, <code>.status</code>, <code>.row-end</code>, <code>.sr-only</code>, styled <code>input</code> (including range/checkbox/radio), <code>select</code>, <code>textarea</code>, <code>details</code>/<code>summary</code>, and built-in patterns (<code>.form</code>, <code>.card</code>, <code>.rows &gt; .row</code>, <code>.empty</code>, <code>.notice</code>, <code>.kv</code>).</li>
+					<li><strong>Classes</strong> in <code>sharedStyles</code>: <code>.btn</code>, <code>.btn.ghost</code>, <code>.btn.danger</code>, <code>.icon-btn</code>, <code>.switch</code>, <code>.seg</code>, <code>.u</code>, <code>.u.plain</code>, <code>.label</code>, <code>.badge</code>, <code>.dot</code>, <code>.status</code>, <code>.row-end</code>, <code>.sr-only</code>, styled <code>input</code> (including range/checkbox/radio), <code>select</code>, <code>textarea</code>, <code>details</code>/<code>summary</code>, and built-in patterns (<code>.form</code>, <code>.card</code>, <code>.rows &gt; .row</code>, <code>.empty</code>, <code>.notice</code>, <code>.kv</code>).</li>
 					<li><strong>Elements</strong>: <code>tk-shell</code>, <code>tk-header</code>, <code>tk-sheet</code>, <code>tk-confirm</code>, <code>tk-tabs</code>, <code>tk-tailnet-only</code>, <code>tk-toasts</code>, and the charts <code>tk-stat</code>/<code>tk-stats</code>, <code>tk-sparkline</code>, <code>tk-timeseries</code>, <code>tk-bars</code>, <code>tk-heatmap</code>, <code>tk-progress</code>.</li>
 					<li><strong>Functions</strong>: <code>toast()</code>, <code>setTheme()</code>/<code>getTheme()</code>/<code>watchTheme()</code>, <code>trackViewport()</code>, <code>progressFraction()</code>; <strong>icons</strong> as Lit templates.</li>
 					<li><strong>Patterns</strong> (<code>.form</code>, <code>.card</code>, <code>.rows &gt; .row</code>, <code>.empty</code>, <code>.notice</code>, <code>.kv</code>) ship in <code>sharedStyles</code> (and standalone as <code>patternStyles</code>), so components get them automatically.</li>
@@ -202,8 +202,8 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
 				<p class="lead">One filled button per view, ghost for the rest, icon buttons for repeated actions in rows and headers. Every icon button has an <code>aria-label</code>.</p>
 				<figure class="ex">
 <div class="demo"><div class="hrow"><button class="btn">Save</button><button class="btn ghost">Cancel</button><button class="btn danger">Delete</button><button class="btn" aria-busy="true">Saving</button><button class="btn" disabled>Disabled</button><button class="btn" id="btn-icon">New</button><button class="icon-btn" aria-label="Settings" data-icon="settings"></button></div>
-					<div class="hrow"><button class="btn ghost" id="pressed" aria-pressed="true">Left-handed</button><div class="seg" role="group" aria-label="Range"><button class="on">Day</button><button>Week</button><button>Month</button></div><a class="u" href="#buttons">A link</a><a class="u on" href="#buttons">Current</a></div></div>
-<figcaption>The toggle button keeps its ghost look and flips aria-pressed; the segmented group moves .on. Both read their state to assistive tech, so no colour is needed to tell it.</figcaption>
+					<div class="hrow"><button class="btn ghost" id="pressed" aria-pressed="true">Left-handed</button><div class="seg" role="group" aria-label="Range"><button class="on">Day</button><button>Week</button><button>Month</button></div><a class="u" href="#buttons">A link</a><a class="u plain" href="#buttons">Plain link</a><a class="u on" href="#buttons">Current</a></div></div>
+<figcaption>The toggle button keeps its ghost look and flips aria-pressed; the segmented group moves .on. Both read their state to assistive tech, so no colour is needed to tell it. Use .u.plain for heading or navigation links in body colour with the amber underline on hover.</figcaption>
 <pre data-lang="html"><button class="icon-btn copy" aria-label="Copy snippet" title="Copy"></button><code>&lt;button class=&quot;btn&quot;&gt;Save&lt;/button&gt;
 &lt;button class=&quot;btn ghost&quot;&gt;Cancel&lt;/button&gt;
 &lt;button class=&quot;btn danger&quot;&gt;Delete&lt;/button&gt;
@@ -213,7 +213,8 @@ customElements.define(&quot;app-main&quot;, AppMain);</code></pre>
 &lt;button class=&quot;icon-btn&quot; aria-label=&quot;Settings&quot;&gt;${SETTINGS_ICON}&lt;/button&gt;
 &lt;button class=&quot;btn ghost&quot; aria-pressed=&quot;true&quot;&gt;Left-handed&lt;/button&gt;
 &lt;div class=&quot;seg&quot; role=&quot;group&quot; aria-label=&quot;Range&quot;&gt;&lt;button class=&quot;on&quot;&gt;Day&lt;/button&gt;&lt;button&gt;Week&lt;/button&gt;&lt;button&gt;Month&lt;/button&gt;&lt;/div&gt;
-&lt;a class=&quot;u&quot; href=&quot;#&quot;&gt;A link&lt;/a&gt;</code></pre>
+&lt;a class=&quot;u&quot; href=&quot;#&quot;&gt;A link&lt;/a&gt;
+&lt;a class=&quot;u plain&quot; href=&quot;#&quot;&gt;Plain link&lt;/a&gt;</code></pre>
 </figure>
 				<ul class="rules">
 					<li><code>.btn</code> text is a verb: Save, Delete, Start. Not OK, Yes, Submit.</li>
@@ -507,7 +508,7 @@ html`&lt;span class=&quot;hint&quot;&gt;${ICONS[&quot;circle-help&quot;]} How th
 				<li><code>--sidebar-w</code> <code>--aside-w</code> <code>--safe-bottom</code> <code>--app-top</code> <code>--app-h</code></li>
 			</ul>
 			<span class="label">classes</span>
-			<ul class="aside-list"><li><code>.btn</code> <code>.btn.ghost</code> <code>.icon-btn</code> <code>.switch</code> <code>.seg</code> <code>.u</code> <code>.label</code> <code>.badge</code> <code>.dot</code> <code>.status</code> <code>.row-end</code> <code>.sr-only</code></li></ul>
+			<ul class="aside-list"><li><code>.btn</code> <code>.btn.ghost</code> <code>.btn.danger</code> <code>.icon-btn</code> <code>.switch</code> <code>.seg</code> <code>.u</code> <code>.u.plain</code> <code>.label</code> <code>.badge</code> <code>.dot</code> <code>.status</code> <code>.row-end</code> <code>.sr-only</code></li></ul>
 			<span class="label">files</span>
 			<ul class="aside-list"><li><a class="u" href="./kit.css">kit.css</a> · <a class="u" href="./kit.js">kit.js</a> · <a class="u" href="./lit.js">lit.js</a> · <a class="u" href="./theme-init.js">theme-init.js</a> · <a class="u" href="./api.json">api.json</a></li></ul>
 			<button class="btn ghost" id="open-sheet-2">Open sheet</button>

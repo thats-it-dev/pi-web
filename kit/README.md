@@ -170,7 +170,7 @@ Standard card shown when a spark-gateway call rejects with `OffTailnetError`. At
 ### Shared classes & patterns
 
 `sharedStyles` includes:
-- Controls: `.btn`, `.btn.ghost`, `.btn.danger`, `.btn[aria-busy="true"]`, `.icon-btn` (36px square; `svg` 20px), `.btn svg` (16px), `.switch`, `.seg`, `.u`, `.label`, `.badge`, `.dot`, `.status`, `.row-end`, `.sr-only`.
+- Controls: `.btn`, `.btn.ghost`, `.btn.danger`, `.btn[aria-busy="true"]`, `.icon-btn` (36px square; `svg` 20px), `.btn svg` (16px), `.switch`, `.seg`, `.u` (amber link with animated underline), `.u.plain` (`--text-primary` heading/nav link with animated `--primary` underline on hover/focus, also in `kit.css` for plain HTML pages), `.label`, `.badge`, `.dot`, `.status`, `.row-end`, `.sr-only`.
 - Native elements: styled `input` (text, number, search, `checkbox`, `radio`, `range`, `:disabled`), `select`, `textarea`, and `<details>` / `<summary>` (rotating chevron).
 - Built-in patterns (`patternStyles`, also exported standalone): `.form`, `.card`, `.rows` / `.rows > .row`, `.empty`, `.notice` / `.notice.alert`, `.kv`.
 

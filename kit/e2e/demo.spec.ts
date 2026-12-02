@@ -191,3 +191,30 @@ test("tk-sheet size attribute adjusts desktop width", async ({ page }, info) => 
 	expect(smW).toBeLessThan(mdW);
 	expect(lgW).toBeGreaterThan(mdW);
 });
+
+test(".u.plain renders in --text-primary with a --primary underline on hover", async ({ page }, info) => {
+	test.skip(info.project.name === "phone", "hover interaction");
+	const link = page.locator("a.u.plain").first();
+	await link.scrollIntoViewIfNeeded();
+	const before = await link.evaluate((el) => {
+		const probe = document.createElement("div");
+		probe.style.color = "var(--text-primary)";
+		probe.style.backgroundColor = "var(--primary)";
+		document.body.append(probe);
+		const textPrimary = getComputedStyle(probe).color;
+		const primary = getComputedStyle(probe).backgroundColor;
+		probe.remove();
+		return {
+			color: getComputedStyle(el).color,
+			textPrimary,
+			primary,
+			afterBg: getComputedStyle(el, "::after").backgroundColor,
+			afterW: parseFloat(getComputedStyle(el, "::after").width),
+		};
+	});
+	expect(before.color).toBe(before.textPrimary);
+	expect(before.afterBg).toBe(before.primary);
+	expect(before.afterW).toBe(0);
+	await link.hover();
+	await expect.poll(() => link.evaluate((el) => parseFloat(getComputedStyle(el, "::after").width))).toBeGreaterThan(20);
+});
