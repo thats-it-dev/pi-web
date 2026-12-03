@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exhaustedRun, planRewrite, kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, previewOpened, previewNote, PREVIEW_NOTE_MARK, busyWorker, checkShell, defaultRunDir, defaultRunText, designDoc, lastBlockedReview, lastRequest, reviewBlocked, reviewBlockedMark, reviewGap, REVIEW_PENDING_MARK, reviewVerdict, indirectReviewer, lastReview, noteWithdrawn, promptDigest, REVIEW_BUDGET, reviewApp, reviewFree, reviewHeader, reviewMark, screenCompareContent, userPictures, verifiedSinceEdit, withdrawnFollowUps, withdrawnNote, workerBusy, WORKTREE, workspacePath, reposNeedingPr, repoPrNudge, appCodePath } from "../rules.ts";
+import { atprotoEdit, atprotoDepartures, atprotoNote, atprotoSkillRead, ATPROTO_NOTE_MARK, exhaustedRun, planRewrite, kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, previewOpened, previewNote, PREVIEW_NOTE_MARK, busyWorker, checkShell, defaultRunDir, defaultRunText, designDoc, lastBlockedReview, lastRequest, reviewBlocked, reviewBlockedMark, reviewGap, REVIEW_PENDING_MARK, reviewVerdict, indirectReviewer, lastReview, noteWithdrawn, promptDigest, REVIEW_BUDGET, reviewApp, reviewFree, reviewHeader, reviewMark, screenCompareContent, userPictures, verifiedSinceEdit, withdrawnFollowUps, withdrawnNote, workerBusy, WORKTREE, workspacePath, reposNeedingPr, repoPrNudge, appCodePath } from "../rules.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appDir, appsNeedingPr, asyncRunId, defaultRunState, pairSettings, partialAnswers, checkToolCall, PR_NUDGE_TYPE, prNudge, reviewPendingMark, shouldNudgePr, discards, fullE2e, MAX_NUDGES, MAX_TODO_NUDGES, MERGE_NUDGE_TYPE, shouldNudgeMerge, suggestsMerge, NUDGE_TYPE, openTodos, REASONS, shouldNudge, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, type Env, type RunState } from "../rules.ts";
@@ -1812,4 +1812,51 @@ test("reviewHeader kit rules downgrade out-of-scope parent stacking constraints 
 		kit: "## Style rules\n- Use `tk-sheet`.",
 	});
 	assert.match(h, /`showModal\(\)` `<dialog>`[\s\S]*P2 note, never a P1\/BLOCK/);
+});
+
+test("atprotoEdit detects ATProto/sync/identity edits and skips tests/skills/guard", () => {
+	assert.equal(atprotoEdit("src/atproto/sync.ts", "export const x = 1;"), true);
+	assert.equal(atprotoEdit("src/app/boards.ts", "export function adoptShared(g: any) {}"), true);
+	assert.equal(atprotoEdit("src/layout/parse.ts", "export function importId(f: string) { return f; }"), true);
+	assert.equal(atprotoEdit("public/.well-known/oauth-client/client-metadata.json", '{"application_type":"web"}'), true);
+	assert.equal(atprotoEdit("src/ui/button.ts", "export const x = 1;"), false);
+	assert.equal(atprotoEdit("test/atproto.test.ts", "com.atproto.repo.putRecord"), false);
+	assert.equal(atprotoEdit("skills/thatsit-atproto/lint/index.ts", "offline_access"), false);
+});
+
+test("atprotoDepartures catches real keeb ATProto anti-patterns and stays quiet on clean code", () => {
+	const bad = `
+		const scope = "atproto offline_access transition:generic";
+		const meta = { application_type: "web", redirect_uris: ["http://127.0.0.1:4173/"] };
+		await agent.post("com.atproto.repo.putRecord", { input: { repo, collection, rkey, record } });
+		try { await client.restore(did); } catch { localStorage.removeItem(DID_KEY); }
+		for (let page = 0; page < 10 && (page === 0 || cursor); page++) { await xrpc("com.atproto.repo.listRecords"); }
+		async function flush() { const rkey = newKey(); await put(rkey); }
+		function adoptShared(g: any) { if (!all().some((x) => x.id === g.id)) list.push(g); }
+		function importId(fileName: string) { return "import:" + slug(fileName); }
+	`;
+	const d = atprotoDepartures(bad);
+	assert.equal(d.length, 9, `expected 9 departures, got ${d.length}: ${d.join(" | ")}`);
+
+	const good = `
+		const scope = "atproto repo:app.thatsit.typing.progress";
+		const meta = { application_type: "web", redirect_uris: ["https://keeb.thatsit.app/"] };
+		await agent.post("com.atproto.repo.putRecord", { input: { repo, collection, rkey, record, swapRecord: cid, validate: false } });
+		try { await client.restore(did); } catch (e) { if (e instanceof TokenRevokedError) localStorage.removeItem(DID_KEY); }
+		do { const res = await xrpc("com.atproto.repo.listRecords"); cursor = res.cursor; } while (cursor);
+		async function flush() { await applyWrites(outbox.map((item) => ({ rkey: item.rkey }))); }
+		function adoptShared(g: any) { const idx = list.findIndex((x) => x.id === g.id); if (idx >= 0) list[idx] = g; else list.push(g); }
+		function importId(fileName: string, payload: string) { return "import:" + slug(fileName) + "-" + fingerprint(payload); }
+	`;
+	assert.deepEqual(atprotoDepartures(good), []);
+});
+
+test("atprotoSkillRead and atprotoNote point to thatsit-atproto SKILL.md", () => {
+	const readCall = { type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "read", arguments: { path: "~/.pi/agent/skills/thatsit-atproto/SKILL.md" } }] } };
+	assert.equal(atprotoSkillRead([], home), false);
+	assert.equal(atprotoSkillRead([readCall], home), true);
+	const note = atprotoNote(["Non-standard OIDC scope"], false);
+	assert.match(note, new RegExp(ATPROTO_NOTE_MARK.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+	assert.match(note, /thatsit-atproto\/SKILL\.md/);
+	assert.match(note, /- Non-standard OIDC scope/);
 });

@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, kitLoaded, exhaustedRun, noopCall, NOOP_LIMIT, NOOP_WINDOW, REPEAT_LIMIT, callSignature, rewriteNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, REVIEW_ROUNDS_OPEN, opensPr, previewNote, previewOpened, appBrief, skillRead, styleRulesOf, reasonKey, appDir, appsNeedingPr, asyncRunId, busyWorker, checkToolCall, codeOf, designDoc, pairSettings, pinResidentModel, reviewOverride, reviewRun, indirectReviewer, lastBlockedReview, lastReview, lastScreen, noteWithdrawn, promptDigest, REASONS, REVIEW_BUDGET, reviewApp, reviewFree, reviewGap, reviewHeader, requestFiles, reviewBlocked, reviewBlockedMark, reviewMark, reviewPendingMark, REVIEW_NO_VERDICT, REVIEW_UNSCOPED, reviewVerdict, type ReviewScope, screenCompareContent, screenMark, screenResult, screenshotDir, screenshotUpload, uiFile, userPictures, UNKNOWN_RUN, verifiedSinceEdit, NUDGE, NUDGE_TYPE, MERGE_NUDGE, MERGE_NUDGE_TYPE, shouldNudgeMerge, openTodos, partialAnswers, PR_NUDGE_TYPE, prNudge, shouldNudge, shouldNudgePr, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, workspacePath, reposNeedingPr, repoPrNudge, defaultRunState, defaultRunText, type RunState, type RunText } from "./rules.ts";
+import { atprotoEdit, atprotoDepartures, atprotoNote, atprotoSkillRead, kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, kitLoaded, exhaustedRun, noopCall, NOOP_LIMIT, NOOP_WINDOW, REPEAT_LIMIT, callSignature, rewriteNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, REVIEW_ROUNDS_OPEN, opensPr, previewNote, previewOpened, appBrief, skillRead, styleRulesOf, reasonKey, appDir, appsNeedingPr, asyncRunId, busyWorker, checkToolCall, codeOf, designDoc, pairSettings, pinResidentModel, reviewOverride, reviewRun, indirectReviewer, lastBlockedReview, lastReview, lastScreen, noteWithdrawn, promptDigest, REASONS, REVIEW_BUDGET, reviewApp, reviewFree, reviewGap, reviewHeader, requestFiles, reviewBlocked, reviewBlockedMark, reviewMark, reviewPendingMark, REVIEW_NO_VERDICT, REVIEW_UNSCOPED, reviewVerdict, type ReviewScope, screenCompareContent, screenMark, screenResult, screenshotDir, screenshotUpload, uiFile, userPictures, UNKNOWN_RUN, verifiedSinceEdit, NUDGE, NUDGE_TYPE, MERGE_NUDGE, MERGE_NUDGE_TYPE, shouldNudgeMerge, openTodos, partialAnswers, PR_NUDGE_TYPE, prNudge, shouldNudge, shouldNudgePr, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, workspacePath, reposNeedingPr, repoPrNudge, defaultRunState, defaultRunText, type RunState, type RunText } from "./rules.ts";
 import { cleanSpillDir, spillDir, truncateToolOutput } from "./truncate.ts";
 
 type Ctx = { cwd: string; sessionManager?: { getBranch(): Iterable<unknown> } };
@@ -622,6 +622,7 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 	// Kit patterns already handed to each app this session (again after a compaction), and the design system page they
 	// come from: kit/demo/index.html in this repo, read once; the live page is the same file deployed.
 	const handed = new Map<string, Set<string>>();
+	const atprotoHanded = new Set<string>();
 	// A repo outside apps whose index.html or package.json loads the kit (CDN or @thatsit/kit): checked once per repo per session.
 	const kitRepos = new Map<string, boolean>();
 	const kitRepo = (dir: string): boolean => {
@@ -869,6 +870,15 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 					handed.set(kitDir, seen);
 				}
 			}
+			const relAny = abs.startsWith(`${scope}/`) ? abs.slice(scope.length + 1) : (rel ?? basename(abs));
+			if (atprotoEdit(relAny, text)) {
+				const departures = atprotoDepartures(text);
+				const readAlready = atprotoSkillRead(branch(), home);
+				if (departures.length || (!atprotoHanded.has(scope) && !readAlready)) {
+					addNote(event.toolCallId, atprotoNote(departures, readAlready));
+					atprotoHanded.add(scope);
+				}
+			}
 		}
 		if (event.toolName === "bash") {
 			const command = String(event.input?.command ?? "");
@@ -988,6 +998,7 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 	pi.on("session_before_compact", () => {
 		briefed.clear();
 		handed.clear();
+		atprotoHanded.clear();
 		shownSpecs.clear();
 		shownPics.clear();
 		return undefined;
