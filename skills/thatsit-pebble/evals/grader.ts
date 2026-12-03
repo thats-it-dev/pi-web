@@ -283,22 +283,30 @@ export async function runEmulatorTour(projectDir: string, steps: PebbleTourStep[
 	const shots: Record<string, ShotMetrics> = {};
 	const errors: string[] = [];
 
-	// Reset emulator cleanly so launch logs are deterministic and unpolluted
+	// Reset emulator cleanly and wait until qemu-pebble has actually exited (pebble kill returns early)
 	spawnSync("pebble", ["kill"], { cwd: projectDir, timeout: 10_000 });
-	await SLEEP(800);
+	const killDeadline = Date.now() + 4000;
+	while (Date.now() < killDeadline) {
+		const check = spawnSync("pgrep", ["-f", "qemu-pebble"], { encoding: "utf8" });
+		if (check.status !== 0) break;
+		await SLEEP(200);
+	}
+	await SLEEP(400);
 
 	// Spawn `pebble install --emulator emery --logs` streaming into log.txt
+	// Force dummy SDL video/audio drivers so headless qemu-pebble never segfaults under GPU memory pressure.
+	const emuEnv = { ...process.env, PYTHONUNBUFFERED: "1", SDL_VIDEODRIVER: "dummy", SDL_AUDIODRIVER: "dummy" };
 	const logChunks: string[] = [];
 	const installProc = spawn("pebble", ["install", "--emulator", "emery", "--logs"], {
 		cwd: projectDir,
-		env: { ...process.env, PYTHONUNBUFFERED: "1" },
+		env: emuEnv,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 	installProc.stdout?.on("data", (d: Buffer) => logChunks.push(d.toString("utf8")));
 	installProc.stderr?.on("data", (d: Buffer) => logChunks.push(d.toString("utf8")));
 
 	try {
-		// Wait until app has installed/launched (detect launch marker or fallback to 9s)
+		// Wait until app has installed/launched (detect launch marker or fallback to 14s)
 		const deadline = Date.now() + 14_000;
 		let installedAt = 0;
 		while (Date.now() < deadline) {
@@ -315,9 +323,13 @@ export async function runEmulatorTour(projectDir: string, steps: PebbleTourStep[
 			await SLEEP(250);
 		}
 
-		// Execute tour steps only if no fatal crash happened at boot
-		const bootErrors = scanEmulatorLog(logChunks.join(""));
-		if (bootErrors.length === 0) {
+		// Execute tour steps only if no fatal crash happened at boot and install did not fail
+		const bootLog = logChunks.join("");
+		const bootErrors = scanEmulatorLog(bootLog);
+		if (installProc.exitCode !== null && installProc.exitCode !== 0 && bootErrors.length === 0) {
+			const tail = bootLog.trim().split("\n").slice(-5).join(" | ");
+			errors.push(`pebble install exited ${installProc.exitCode}: ${tail}`);
+		} else if (bootErrors.length === 0) {
 			for (const step of steps) {
 				if (step.type === "wait") {
 					await SLEEP(step.ms);
@@ -328,7 +340,8 @@ export async function runEmulatorTour(projectDir: string, steps: PebbleTourStep[
 						timeout: 15_000,
 					});
 					if (r.status !== 0) {
-						errors.push(`emu-button click ${step.button} failed: ${(r.stderr || r.stdout || "").trim()}`);
+						errors.push(`emu-button click ${step.button} failed: ${(r.stderr || r.stdout || "").trim().split("\n").slice(-3).join(" | ")}`);
+						break;
 					}
 					await SLEEP(step.waitMs ?? 500);
 				} else if (step.type === "shot") {
@@ -339,7 +352,8 @@ export async function runEmulatorTour(projectDir: string, steps: PebbleTourStep[
 						timeout: 20_000,
 					});
 					if (r.status !== 0 || !existsSync(outPng)) {
-						errors.push(`screenshot "${step.name}" failed: ${(r.stderr || r.stdout || "").trim()}`);
+						errors.push(`screenshot "${step.name}" failed: ${(r.stderr || r.stdout || "").trim().split("\n").slice(-3).join(" | ")}`);
+						break;
 					} else {
 						shotPaths[step.name] = outPng;
 						shots[step.name] = analyzePng(outPng);

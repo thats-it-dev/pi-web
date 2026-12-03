@@ -58,7 +58,7 @@ Every app maps `pebble-ui/sdk`, `pebble-ui/View`, `pebble-ui/WindowStack`.
 | Bars / Long-press / Custom | `StatusBar`, `ActionBar`, `ProgressLayer`, `LongPress`, `View` | `ActionBar({ background, up, select, down })` (LAST in `contents`) | *(self / View)* |
 
 - **Lazy loading**: push secondary screens by module name (`push("pebble-ui/ActionMenu", ...)`) or `importNow("pebble-ui/dialogs").MessageDialog` inside button/select handlers — never static-import secondary screens at top of `home.js`.
-- **Subclassing `Menu`/`StatsScreen`/`InfoScreen` as home**: ALWAYS define `constructor() { super({ ...options }); }` (`WindowStack` passes `undefined` to home). Put `onPressSelect`/`Up`/`Down`/`Back` on a **`Behavior` subclass** (`class MyBeh extends StatsScreen.Behavior { onPressSelect(c) { ...; return true; } }` + `static get Behavior() { return MyBeh }`), **NEVER** directly on the `View`/`StatsScreen` class!
+- **Subclassing `Menu`/`StatsScreen`/`InfoScreen` as home**: ALWAYS define `constructor() { super({ ...options }); }` (`WindowStack` passes `undefined` to home). For `Menu`/`subtitles`/`cards`, pass `onSelect(index, item)` in `super({ items, onSelect })` (do NOT override `Menu.Behavior.onPressSelect`). For custom button handling on `View`/`StatsScreen`/`InfoScreen`, put `onPressSelect`/`Up`/`Down`/`Back` on a **`Behavior` subclass** (`class MyBeh extends StatsScreen.Behavior { onPressSelect(c) { ...; return true; } }` + `static get Behavior() { return MyBeh }`), **NEVER** directly on the `View`/`StatsScreen` class!
 - **Never** `push("pebble-ui/dialogs", ...)` or `push("pebble-ui/lists", ...)` (named exports only). **Never** `importNow(...)` inside a Piu `Template` (`No contents!`).
 
 ## 3. Piu Globals, Colors, Timers, Port & Heap Safety
