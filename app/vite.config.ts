@@ -14,7 +14,8 @@ import { CSP } from "./src/lib/csp";
 // hub's host check.
 const HUB = process.env.PI_WEB_HUB ?? "http://127.0.0.1:7878";
 const DEV_LOGIN = process.env.PI_WEB_DEV_LOGIN ?? "dev@local";
-const DEV_ORIGIN = "http://localhost:5173";
+const DEV_PORT = Number(process.env.PI_WEB_E2E_PORT) || 5173;
+const DEV_ORIGIN = `http://localhost:${DEV_PORT}`;
 const DEV_HOST = new URL(DEV_ORIGIN).host;
 
 // Only built HTML gets the CSP, so Vite's dev client keeps working.
@@ -81,7 +82,7 @@ export default defineConfig({
 	// One Lit, even if the app's and the kit's pins drift apart.
 	resolve: { dedupe: ["lit"] },
 	server: {
-		port: 5173,
+		port: DEV_PORT,
 		strictPort: true,
 		proxy: {
 			"/api": {

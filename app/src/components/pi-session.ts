@@ -25,7 +25,7 @@ import { hasProgress } from "../render/progress.ts";
 import { markdownStyles, washJump } from "../render/messages.ts";
 import { type MenuStep, chatMenu, chatMenuStyles } from "../render/chat-menu.ts";
 import { parseDialogTitle } from "../lib/dialog-title.ts";
-import { type DialogAnswer, UNAVAILABLE_IN_TERMINAL, dialogSheet, forkSheet, modelSheet, settingsSheet, sheetStyles, statsSheet } from "../render/sheets.ts";
+import { type DialogAnswer, UNAVAILABLE_IN_TERMINAL, dialogCard, dialogSheet, forkSheet, modelSheet, settingsSheet, sheetStyles, statsSheet } from "../render/sheets.ts";
 import type { FileSearch, PiComposer, SubmitDetail } from "./pi-composer.ts";
 import "./pi-composer.ts";
 import "./pi-header.ts";
@@ -49,6 +49,7 @@ export class PiSession extends LitElement {
 		at: { attribute: false },
 		version: { state: true },
 		sheet: { state: true },
+		openDialogId: { state: true },
 		menuStep: { state: true },
 		forkPoints: { state: true },
 		tucked: { state: true },
@@ -62,6 +63,7 @@ export class PiSession extends LitElement {
 	declare at: number | null; // open at this message ordinal (from #/s/<id>/at/<n>)
 	declare version: number;
 	declare sheet: Sheet | null;
+	declare openDialogId: string | null; // dialog currently expanded in <tk-sheet>; null keeps it collapsed to its card
 	declare menuStep: MenuStep;
 	declare forkPoints: ForkPoint[];
 	declare tucked: boolean;
@@ -101,6 +103,7 @@ export class PiSession extends LitElement {
 			.tray { border-top: 1px solid var(--line); padding: 4px 14px; font-size: 0.75rem; }
 			.tray summary { cursor: pointer; font-weight: 400; }
 			.tray pre { font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-secondary); white-space: pre-wrap; margin: 4px 0; max-height: 30vh; overflow: auto; }
+			.dialog-dock { border-top: 1px solid var(--line); background: var(--bg); padding: 8px 14px; }
 		`,
 	];
 
@@ -112,6 +115,7 @@ export class PiSession extends LitElement {
 		this.home = "";
 		this.version = 0;
 		this.sheet = null;
+		this.openDialogId = null;
 		this.menuStep = "root";
 		this.forkPoints = [];
 		this.tucked = false;
@@ -186,6 +190,7 @@ export class PiSession extends LitElement {
 		this.list?.setViewing(id);
 		this.loader = sessionImageLoader(this.api, store);
 		this.sheet = null;
+		this.openDialogId = null;
 		this.atBottom = true;
 		this.tucked = false;
 		this.dragOver = false;
@@ -250,6 +255,7 @@ export class PiSession extends LitElement {
 	}
 
 	private onStoreChange = () => {
+		if (this.openDialogId && !this.store?.dialogs.some((d) => d.id === this.openDialogId)) this.openDialogId = null;
 		this.version++;
 		this.syncTicker();
 		this.announceProgress();
@@ -468,15 +474,22 @@ export class PiSession extends LitElement {
 	}
 
 	private openSheet(sheet: Sheet): void {
+		this.openDialogId = null;
 		this.sheet = sheet;
 		this.menuStep = "root";
 		if (!this.store?.snapshot) void this.run({ type: "attach" }); // models and stats need a running pi
+	}
+
+	private openDialog(id: string): void {
+		this.sheet = null;
+		this.openDialogId = id;
 	}
 
 	private answer(id: string, a: DialogAnswer): void {
 		const s = this.store;
 		if (!s) return;
 		s.dialogs = s.dialogs.filter((d) => d.id !== id);
+		if (this.openDialogId === id) this.openDialogId = null;
 		this.version++;
 		this.syncTicker();
 		void this.run({ type: "dialog_response", id, ...a });
@@ -506,7 +519,10 @@ export class PiSession extends LitElement {
 
 	// A session has one plan (the store tracks the latest plan path), so the text comes from the store.
 	openPlan(): void {
-		if (this.progress?.planText != null) this.sheet = "plan";
+		if (this.progress?.planText != null) {
+			this.openDialogId = null;
+			this.sheet = "plan";
+		}
 	}
 
 	// Show a subagent's thread on a history entry of its own.
@@ -605,13 +621,19 @@ export class PiSession extends LitElement {
 		}
 	}
 
-	// Move focus into a sheet when it opens; give it back to the composer when it closes.
+	// Move focus into a sheet when it opens; give it back to the question card (if still pending) or composer when it closes.
 	private syncFocus(): void {
 		const dialog = this.store?.dialogs[0];
-		const key = dialog ? `dialog:${dialog.id}` : this.sheet === "menu" ? `menu:${this.menuStep}` : this.sheet;
+		const dialogOpen = Boolean(dialog && this.openDialogId === dialog.id);
+		const key = dialogOpen ? `dialog:${dialog!.id}` : this.sheet === "menu" ? `menu:${this.menuStep}` : this.sheet;
 		if (key === this.openSheetKey) return;
+		const was = this.openSheetKey;
 		this.openSheetKey = key;
 		if (!key) {
+			if (was?.startsWith("dialog:") && dialog) {
+				this.renderRoot.querySelector<HTMLElement>(".dialog-card")?.focus();
+				return;
+			}
 			const attaching = this.attaching;
 			this.attaching = false;
 			if (attaching && matchMedia("(pointer: coarse)").matches) return; // the keyboard would cover the file picker
@@ -636,6 +658,7 @@ export class PiSession extends LitElement {
 		const cwd = snap?.cwd ?? s.cwdHint;
 		const statuses = [cwd ? abbreviateCwd(cwd, this.home) : null, ...Object.values(snap?.statuses ?? {})].filter((x): x is string => Boolean(x));
 		const dialog = s.dialogs[0];
+		const dialogOpen = Boolean(dialog && this.openDialogId === dialog.id);
 		// The dot means a preview is running, not that one was ever opened: the bridge reports `preview` in the statuses
 		// while its server runs (cleared on shutdown). A terminal session (bridge handle) reports no statuses: it keeps the
 		// conversation's word for it. A session read from history has no snapshot and so no running preview.
@@ -653,6 +676,9 @@ export class PiSession extends LitElement {
 					<pi-messages .conv=${s.conv} .version=${this.version} .loader=${this.loader}></pi-messages>
 				</div>
 				${this.childKey ? nothing : this.renderTray(snap)}
+				${!this.childKey && dialog
+					? html`<div class="dialog-dock">${dialogCard(dialog, s.dialogSeenAt.get(dialog.id) ?? Date.now(), s.dialogs.length, dialogOpen, () => this.openDialog(dialog.id))}</div>`
+					: nothing}
 				<pi-composer
 					?hidden=${Boolean(this.childKey)}
 					.streaming=${s.conv.streaming}
@@ -670,8 +696,8 @@ export class PiSession extends LitElement {
 					@pi-open-sheet=${(e: CustomEvent<Sheet>) => this.openSheet(e.detail)}
 				></pi-composer>
 			</div>
-			${dialog
-				? html`<tk-sheet open heading=${parseDialogTitle(dialog.title).heading || "pi needs an answer"} @tk-close=${() => this.answer(dialog.id, { cancelled: true })}>
+			${dialog && dialogOpen
+				? html`<tk-sheet open heading=${parseDialogTitle(dialog.title).heading || "pi needs an answer"} @tk-close=${() => (this.openDialogId = null)}>
 						${dialogSheet(dialog, s.dialogSeenAt.get(dialog.id) ?? Date.now(), (a) => this.answer(dialog.id, a))}
 					</tk-sheet>`
 				: this.sheet

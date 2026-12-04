@@ -84,6 +84,49 @@ export function statsSheet(snap: Snapshot, home: string, speed: Speed | null) {
 	return html`<dl class="stats">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
 }
 
+export interface DialogCardView {
+	eyebrow: string;
+	heading: string;
+	preview: string;
+	leftSeconds: number | null;
+}
+
+export function dialogCardView(d: Dialog, seenAt: number, queueCount = 1, now = Date.now()): DialogCardView {
+	const t = parseDialogTitle(d.title);
+	const pick = d.method === "input" && t.choices.length > 0;
+	const heading = t.heading || "pi needs an answer";
+	const leftSeconds = d.timeout ? Math.max(0, Math.round((seenAt + d.timeout - now) / 1000)) : null;
+
+	const firstLine = (s?: string) =>
+		(s ?? "")
+			.split("\n")
+			.map((l) => l.trim())
+			.find(Boolean) ?? "";
+
+	let preview = firstLine(d.message) || (!pick ? firstLine(t.body) : "");
+	if (!preview) {
+		const count = pick ? t.choices.length : d.method === "select" ? (d.options?.length ?? 0) : 0;
+		if (count > 0) preview = `${count} ${count === 1 ? "option" : "options"}`;
+	}
+
+	const parts = ["question"];
+	if (queueCount > 1) parts.push(`${queueCount} waiting`);
+	if (leftSeconds != null) parts.push(`${leftSeconds}s`);
+	return { eyebrow: parts.join(" · "), heading, preview, leftSeconds };
+}
+
+export function dialogCard(d: Dialog, seenAt: number, queueCount: number, open: boolean, onOpen: () => void) {
+	const v = dialogCardView(d, seenAt, queueCount);
+	return html`<button type="button" class="dialog-card" aria-haspopup="dialog" aria-expanded=${open ? "true" : "false"} @click=${onOpen}>
+		<span class="body">
+			<span class="eyebrow">${v.eyebrow}</span>
+			<span class="title">${v.heading}</span>
+			${v.preview ? html`<span class="preview">${v.preview}</span>` : nothing}
+		</span>
+		<span class="cta" aria-hidden="true">answer ›</span>
+	</button>`;
+}
+
 export function dialogSheet(d: Dialog, seenAt: number, respond: (a: DialogAnswer) => void) {
 	const left = d.timeout ? Math.max(0, Math.round((seenAt + d.timeout - Date.now()) / 1000)) : null;
 	const submitValue = (e: Event) => {
@@ -157,6 +200,14 @@ export const sheetStyles = css`
 	form.answer textarea { width: 100%; font-family: var(--font-mono); }
 	.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
 	.dismiss { color: var(--text-muted); font-size: 0.85rem; }
+	.dialog-card { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 760px; margin: 0 auto; padding: 10px 12px; text-align: left; background: var(--panel); border: 1px solid var(--border-color); border-left: 3px solid var(--primary); border-radius: var(--radius); cursor: pointer; box-sizing: border-box; transition: border-color 0.15s, background 0.15s; }
+	.dialog-card:hover { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--panel)); }
+	.dialog-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+	.dialog-card .body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+	.dialog-card .eyebrow { font-family: var(--font-display); font-size: 0.72rem; letter-spacing: 0.06em; color: var(--primary); }
+	.dialog-card .title { font-size: 0.9rem; font-weight: 500; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+	.dialog-card .preview { font-size: 0.8rem; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.dialog-card .cta { flex: none; font-family: var(--font-display); font-size: 0.8rem; letter-spacing: 0.04em; color: var(--primary); white-space: nowrap; }
 	.forks { display: grid; gap: 6px; }
 	.fork { text-align: left; border-left: 3px solid var(--primary); padding: 6px 10px; font-family: var(--font-quote); background: var(--panel); border-radius: var(--radius); overflow-wrap: anywhere; }
 `;
