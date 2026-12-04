@@ -6,6 +6,7 @@ import { startFakeModel } from "../../hub/test/support/fake-model.ts";
 import { makePiEnv } from "../../hub/test/support/pi-env.ts";
 
 const PORT = 7898; // keep in sync with playwright.config.ts
+const APP_PORT = Number(process.env.PI_WEB_E2E_PORT) || 5173;
 const WORKDIR = join(tmpdir(), "pi-web-e2e-work"); // keep in sync with smoke.spec.ts
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAG0lEQVR4nGO4Y2NDEmIY1UATDSSqvzOqgSYaAMGIVBBbdodiAAAAAElFTkSuQmCC", "base64");
@@ -27,8 +28,10 @@ const model = await startFakeModel((req) => {
 const PREVIEW_STATUS = `export default (pi) => pi.on("session_start", (_e, ctx) => { if (process.env.PI_WEB === "1" && ctx.sessionManager.getSessionId() === "e2e-preview-live") ctx.ui.setStatus("preview", "preview fret :10600"); });`;
 // The superpowers extension, cut down: /superpowers on|off sets its status, shown only while on (off = no status, as the real one).
 const SUPERPOWERS = `export default (pi) => pi.registerCommand("superpowers", { description: "fake", handler: async (args, ctx) => ctx.ui.setStatus("superpowers", args.trim() === "on" ? "superpowers on" : undefined) });`;
+// An extension command that asks a question dialog so e2e can test the tap-to-open card flow.
+const ASK = `export default (pi) => pi.registerCommand("ask", { description: "fake question", handler: async (_args, ctx) => { const v = await ctx.ui.select("[Choice] Pick one", ["Alpha", "Beta"]); ctx.ui.notify(v ? "picked:" + v : "dismissed", "info"); } });`;
 // Manual /compact needs older turns to summarize; auto-compaction stays off so only the test compacts.
-const pi = makePiEnv({ modelUrl: model.url, extensions: { "bridge.ts": `import bridge from ${JSON.stringify(BRIDGE)};\nexport default (pi) => (process.env.PI_WEB === "1" ? bridge(pi) : undefined);`, "preview-status.ts": PREVIEW_STATUS, "superpowers.ts": SUPERPOWERS }, settings: { compaction: { enabled: false, keepRecentTokens: 10 } } });
+const pi = makePiEnv({ modelUrl: model.url, extensions: { "bridge.ts": `import bridge from ${JSON.stringify(BRIDGE)};\nexport default (pi) => (process.env.PI_WEB === "1" ? bridge(pi) : undefined);`, "preview-status.ts": PREVIEW_STATUS, "superpowers.ts": SUPERPOWERS, "ask.ts": ASK }, settings: { compaction: { enabled: false, keepRecentTokens: 10 } } });
 rmSync(WORKDIR, { recursive: true, force: true });
 mkdirSync(join(WORKDIR, "docs"), { recursive: true });
 writeFileSync(join(WORKDIR, "docs", "notes.md"), "notes\n"); // for the @ mention test
@@ -152,7 +155,7 @@ previewSession("e2e-preview-live", false);
 
 const dataDir = join(pi.root, "hub");
 mkdirSync(dataDir);
-writeFileSync(join(dataDir, "config.json"), JSON.stringify({ port: PORT, internalPort: 7899, hostname: "localhost:5173", allowedLogin: "dev@local", dev: true, piBin: pi.piBin }));
+writeFileSync(join(dataDir, "config.json"), JSON.stringify({ port: PORT, internalPort: 7899, hostname: `localhost:${APP_PORT}`, allowedOrigins: [`http://localhost:${APP_PORT}`], allowedLogin: "dev@local", dev: true, piBin: pi.piBin }));
 
 // The terminal e2e test starts its own pi against this hub; it needs the same pi config and socket.
 const E2E_ENV_FILE = join(tmpdir(), "pi-web-e2e-env.json"); // keep in sync with smoke.spec.ts
@@ -205,7 +208,7 @@ await import("../../hub/src/main.ts");
 // The search index sweeps the seeded sessions in the background; hold the module open until it has them, so the first test doesn't race it.
 for (let i = 0; i < 150; i++) {
 	try {
-		const r = await fetch(`http://127.0.0.1:${PORT}/api/search?q=restart`, { headers: { origin: "http://localhost:5173", host: "localhost:5173" } });
+		const r = await fetch(`http://127.0.0.1:${PORT}/api/search?q=restart`, { headers: { origin: `http://localhost:${APP_PORT}`, host: `localhost:${APP_PORT}` } });
 		if (r.ok && ((await r.json()) as { hits?: unknown[] }).hits?.length) break;
 	} catch {}
 	await new Promise((r) => setTimeout(r, 200));
