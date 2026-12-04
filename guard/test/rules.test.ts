@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { atprotoEdit, atprotoDepartures, atprotoNote, atprotoSkillRead, ATPROTO_NOTE_MARK, exhaustedRun, planRewrite, kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, previewOpened, previewNote, PREVIEW_NOTE_MARK, busyWorker, checkShell, defaultRunDir, defaultRunText, designDoc, lastBlockedReview, lastRequest, reviewBlocked, reviewBlockedMark, reviewGap, REVIEW_PENDING_MARK, reviewVerdict, indirectReviewer, lastReview, noteWithdrawn, promptDigest, REVIEW_BUDGET, reviewApp, reviewFree, reviewHeader, reviewMark, screenCompareContent, userPictures, verifiedSinceEdit, withdrawnFollowUps, withdrawnNote, workerBusy, WORKTREE, workspacePath, reposNeedingPr, repoPrNudge, appCodePath } from "../rules.ts";
+import { atprotoEdit, atprotoDepartures, atprotoNote, atprotoSkillRead, ATPROTO_NOTE_MARK, pebbleEdit, pebbleDepartures, pebbleNote, pebbleSkillRead, PEBBLE_NOTE_MARK, exhaustedRun, planRewrite, kitPatterns, kitPatternIds, kitDepartures, kitPatternNote, absPath, branchRequests, discardOrder, inheritedChanges, inheritedNote, workedIn, blockedRounds, REVIEW_ROUNDS, previewOpened, previewNote, PREVIEW_NOTE_MARK, busyWorker, checkShell, defaultRunDir, defaultRunText, designDoc, lastBlockedReview, lastRequest, reviewBlocked, reviewBlockedMark, reviewGap, REVIEW_PENDING_MARK, reviewVerdict, indirectReviewer, lastReview, noteWithdrawn, promptDigest, REVIEW_BUDGET, reviewApp, reviewFree, reviewHeader, reviewMark, screenCompareContent, userPictures, verifiedSinceEdit, withdrawnFollowUps, withdrawnNote, workerBusy, WORKTREE, workspacePath, reposNeedingPr, repoPrNudge, appCodePath } from "../rules.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appDir, appsNeedingPr, asyncRunId, defaultRunState, pairSettings, partialAnswers, checkToolCall, PR_NUDGE_TYPE, prNudge, reviewPendingMark, shouldNudgePr, discards, fullE2e, MAX_NUDGES, MAX_TODO_NUDGES, MERGE_NUDGE_TYPE, shouldNudgeMerge, suggestsMerge, NUDGE_TYPE, openTodos, REASONS, shouldNudge, shouldNudgeTodos, TODO_NUDGE_TYPE, todoNudge, type Env, type RunState } from "../rules.ts";
@@ -1859,4 +1859,66 @@ test("atprotoSkillRead and atprotoNote point to thatsit-atproto SKILL.md", () =>
 	assert.match(note, new RegExp(ATPROTO_NOTE_MARK.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 	assert.match(note, /thatsit-atproto\/SKILL\.md/);
 	assert.match(note, /- Non-standard OIDC scope/);
+});
+
+test("pebbleEdit detects Pebble Alloy files/code and skips tests/skills/guard", () => {
+	assert.equal(pebbleEdit("src/embeddedjs/windows/home.js", "export default class H {}"), true);
+	assert.equal(pebbleEdit("src/pkjs/index.js", "Pebble.addEventListener('ready', fn);"), true);
+	assert.equal(pebbleEdit("src/c/mdbl.c", "moddable_createMachine(0);"), true);
+	assert.equal(pebbleEdit("package.json", '{"pebble":{"projectType":"moddable"}}'), true);
+	assert.equal(pebbleEdit("src/ui/button.ts", "export const x = 1;"), false);
+	assert.equal(pebbleEdit("test/pebble.test.ts", "pebble-ui/Menu"), false);
+	assert.equal(pebbleEdit("skills/thatsit-pebble/lint/index.ts", "pebble-ui/Menu"), false);
+});
+
+test("pebbleDepartures catches Alloy/pebble-ui/PKJS anti-patterns and stays quiet on clean code", () => {
+	assert.equal(pebbleDepartures("src/c/mdbl.c", "moddable_createMachine(&{ .stack = 2048, .slot = 32768, .chunk = 16384 });").length, 1);
+	assert.equal(pebbleDepartures("src/c/mdbl.c", "#include <moddable.h>\nmoddable_createMachine(&{ .stack = 5120, .slot = 45056, .chunk = 21504 });").length, 1);
+	assert.equal(pebbleDepartures("src/c/mdbl.c", "moddable_createMachine(&{ .stack = 5120, .slot = 45056, .chunk = 21504 });").length, 0);
+
+	assert.equal(
+		pebbleDepartures("src/embeddedjs/manifest.json", '{"include":["../../pebble-ui/manifest.json"],"modules":{"pebble-ui/Menu":"./pebble-ui/modules/Menu"}}').length,
+		2,
+	);
+
+	const badWatch = `
+		import { GColor, textLayerStyle, FONT_KEY } from "pebble-ui/sdk";
+		import Timer from "timer";
+		const bg = GColor.Purple;
+		WindowStack.current.push("pebble-ui/dialogs", { text: "hi" });
+		setInterval(() => {}, 1000);
+		Timer.repeat(() => { c.first.style = textLayerStyle(FONT_KEY.GOTHIC_18, GColor.White); }, 1000);
+		const x = $.Item({ item: "a" });
+	`;
+	const d = pebbleDepartures("src/embeddedjs/windows/home.js", badWatch);
+	assert.equal(d.length, 6, `expected 6 watch departures, got ${d.length}: ${d.join(" | ")}`);
+
+	const goodWatch = `
+		import { GColor, textLayerStyle, FONT_KEY } from "pebble-ui/sdk";
+		import Timer from "timer";
+		const st = textLayerStyle(FONT_KEY.GOTHIC_18, GColor.White);
+		class B {
+			onDisplaying(c) { this.t = Timer.repeat(() => { c.first.string = "1"; }, 1000); }
+			onUndisplaying(c) { Timer.clear(this.t); }
+			onPressSelect() { WindowStack.current.push(importNow("pebble-ui/dialogs").MessageDialog, { text: "hi" }); }
+		}
+		const x = new $.Item({ item: "a" });
+	`;
+	assert.deepEqual(pebbleDepartures("src/embeddedjs/windows/home.js", goodWatch), []);
+
+	assert.equal(
+		pebbleDepartures("src/pkjs/index.js", 'var Clay = require("pebble-clay"); for (var i = 0; i < 3; i++) { Pebble.sendAppMessage({ A: i }); }').length,
+		2,
+	);
+	assert.deepEqual(pebbleDepartures("src/pkjs/index.js", 'var Clay = require("@rebble/clay"); setTimeout(next, 100);'), []);
+});
+
+test("pebbleSkillRead and pebbleNote point to thatsit-pebble SKILL.md", () => {
+	const readCall = { type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "read", arguments: { path: "~/.pi/agent/skills/thatsit-pebble/SKILL.md" } }] } };
+	assert.equal(pebbleSkillRead([], home), false);
+	assert.equal(pebbleSkillRead([readCall], home), true);
+	const note = pebbleNote(["Undersized mdbl.c"], false);
+	assert.match(note, new RegExp(PEBBLE_NOTE_MARK.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+	assert.match(note, /thatsit-pebble\/SKILL\.md/);
+	assert.match(note, /- Undersized mdbl\.c/);
 });

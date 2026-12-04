@@ -1,0 +1,16 @@
+{
+	"name": "@pi-web/thatsit-pebble-skill",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"scripts": {
+		"test": "node --test --test-concurrency=1 test/*.test.ts",
+		"typecheck": "tsc -p tsconfig.json",
+		"lint-pebble": "node scripts/lint.ts",
+		"evals": "node evals/run.ts"
+	},
+	"devDependencies": {
+		"@types/node": "26.6.5",
+		"typescript": "5.9.3"
+	}
+}

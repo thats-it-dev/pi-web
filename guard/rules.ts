@@ -1467,6 +1467,110 @@ export function atprotoNote(departures: string[], skillAlreadyRead: boolean): st
 	return departures.length ? [head, ...departures.map((d) => `- ${d}`)].join("\n") : head;
 }
 
+const PEBBLE_SDK_GCOLORS = new Set(["Clear", "Black", "DarkGray", "LightGray", "White", "Red", "DarkCandyAppleRed", "Yellow", "JaegerGreen", "BlueMoon"]);
+
+/** True when an edited file path or content touches a Pebble Alloy watchapp (embeddedjs, pkjs, mdbl.c, pebble-ui). */
+export function pebbleEdit(relPath: string, text: string): boolean {
+	if (/^(?:node_modules|dist|build|test|e2e|kit|guard|skills)\//.test(relPath) || /\.test\.[tj]s$/i.test(relPath)) return false;
+	return (
+		/(?:^|\/)(?:src\/embeddedjs\/|src\/pkjs\/|src\/c\/mdbl\.c$)/i.test(relPath) ||
+		/(?:pebble-ui\/|pebble\/message|pebble\/vibes|moddable_createMachine|"projectType"\s*:\s*"moddable"|Pebble\.sendAppMessage)/.test(text)
+	);
+}
+
+/** Pebble Alloy + pebble-ui anti-patterns spotted in an edit; empty when clean. */
+export function pebbleDepartures(relPath: string, text: string): string[] {
+	const out: string[] = [];
+	const p = relPath.replace(/\\/g, "/");
+	const isMdbl = /(?:^|\/)mdbl\.c$/i.test(p);
+	const isManifest = /(?:^|\/)manifest\.json$/i.test(p);
+	const isPkjs = /(?:^|\/)pkjs\//i.test(p);
+	const isPkg = /(?:^|\/)package\.json$/i.test(p);
+	const isWatchJs = !isMdbl && !isManifest && !isPkjs && !isPkg && /\.(?:m?js)$/i.test(p);
+
+	if (isMdbl || /\bmoddable_createMachine\b/.test(text)) {
+		if (/#include\s*[<"]moddable\.h[">]/.test(text)) {
+			out.push("`<moddable.h>` does not exist in Pebble SDK: include only `<pebble.h>` and call `moddable_createMachine(&(ModdableCreationRecord){ ... })`.");
+		}
+		const stack = /\.stack\s*=\s*(\d+)/.exec(text);
+		const slot = /\.slot\s*=\s*(\d+)/.exec(text);
+		const chunk = /\.chunk\s*=\s*(\d+)/.exec(text);
+		if ((stack && Number(stack[1]) < 5120) || (slot && Number(slot[1]) < 45056) || (chunk && Number(chunk[1]) < 21504)) {
+			out.push("Undersized `mdbl.c` machine heaps: keep `.stack >= 5120`, `.slot = 45056`, `.chunk = 21504` (never shrink slot/chunk to fit code).");
+		}
+	}
+	if (isManifest || /"modules"\s*:\s*\{[\s\S]*"pebble-ui\//.test(text)) {
+		if (/pebble-ui\/manifest\.json/.test(text)) {
+			out.push("Manifest includes `pebble-ui/manifest.json`: compiles all 20 modules and overruns the 42,100 B emulator ceiling; map only the modules you use.");
+		}
+		if (/"pebble-ui\/[^"]+"\s*:\s*"(?:\.\/|pebble-ui\/)/.test(text)) {
+			out.push("Manifest `pebble-ui/*` path must be relative to `src/embeddedjs/` (e.g. `../../pebble-ui/modules/Menu`).");
+		}
+	}
+	if (isPkg || isPkjs) {
+		if (/["']pebble-clay["']/.test(text)) {
+			out.push("Legacy `pebble-clay` breaks emery/gabbro builds: use `@rebble/clay`.");
+		}
+	}
+	if (isPkjs && /\b(?:for|while)\s*\([^)]*\)\s*\{[\s\S]{0,300}Pebble\.sendAppMessage\s*\(/.test(text)) {
+		out.push("`Pebble.sendAppMessage` called inside a loop: serialize sends through a 1-at-a-time queue with a ~100 ms post-ACK gap.");
+	}
+	if (isWatchJs || /pebble-ui\//.test(text)) {
+		const piuImp = /import\s*\{[^}]*\b(Port|Container|Label|Text|Content|Column|Row|Skin|Style|Texture|Behavior|Application|RoundRect)\b[^}]*\}\s*from\s*["']pebble-ui\/sdk["']/.exec(text);
+		if (piuImp) {
+			out.push(`\`${piuImp[1]}\` is a built-in Piu global, not exported by \`pebble-ui/sdk\`: remove it from the import.`);
+		}
+		if (/\bextends\s+Port\b|\bport\.drawRect\s*\(/.test(text)) {
+			out.push("Piu `Port` is configured via `Port($, { ..., Behavior })` and drawn with `port.fillColor(color, x, y, w, h)` (never `extends Port` or `port.drawRect`).");
+		}
+		if (/import\s*\{[^}]*\bGColor\b[^}]*\}\s*from\s*["']pebble-ui\/sdk["']/.test(text) && !/from\s*["']pebble-ui\/colors["']/.test(text)) {
+			const badColors = [...text.matchAll(/\bGColor\.([A-Za-z0-9_]+)\b/g)].map((m) => m[1]).filter((c) => !PEBBLE_SDK_GCOLORS.has(c));
+			if (badColors.length) {
+				out.push(`\`GColor.${badColors[0]}\` is undefined in \`pebble-ui/sdk\` (crashes at runtime): use hex (\`"#00AA00"\`) or import \`GColor\` from \`pebble-ui/colors\`.`);
+			}
+		}
+		if (/\.push\s*\(\s*["']pebble-ui\/(?:dialogs|lists)["']/.test(text)) {
+			out.push("`pebble-ui/dialogs` and `pebble-ui/lists` have named exports only: push `importNow(\"pebble-ui/dialogs\").MessageDialog` (or `.CheckboxList`) inside the handler.");
+		}
+		if (!isPkjs && /\b(?:setInterval|setTimeout)\s*\(/.test(text)) {
+			out.push("Browser `setInterval`/`setTimeout` are unavailable in Moddable XS watch JS: import `Timer` from `\"timer\"` (`Timer.repeat`/`Timer.set`/`Timer.clear`).");
+		}
+		if (/\bTimer\.repeat\s*\(/.test(text) && (!/\bTimer\.clear\s*\(/.test(text) || !/\bonUndisplaying\s*\(/.test(text))) {
+			out.push("`Timer.repeat()` started without `Timer.clear()` inside `onUndisplaying(container)`.");
+		}
+		if (/\bTimer\.repeat\s*\([\s\S]{0,400}\b(?:new\s+Style|textLayerStyle)\s*\(/.test(text)) {
+			out.push("Allocating `Style`/`textLayerStyle` inside `Timer.repeat` leaks chunk heap until the next window slide: cache styles in a module map.");
+		}
+		if (/(?<!new\s+)\$\.Item\s*\(/.test(text)) {
+			out.push("Calling `$.Item(...)` without `new` passes `$` as `this`: use `new $.Item(...)`.");
+		}
+	}
+	return out;
+}
+
+/** True when the branch holds a read of the thatsit-pebble (or using-pebble-ui) SKILL.md. */
+export function pebbleSkillRead(branch: Iterable<unknown>, home: string): boolean {
+	for (const raw of branch) {
+		const e = raw as Entry;
+		if (e.type !== "message" || e.message?.role !== "assistant" || !Array.isArray(e.message.content)) continue;
+		for (const c of e.message.content as ToolCallPart[]) {
+			const path = c.arguments?.path;
+			if (c.type === "toolCall" && c.name === "read" && typeof path === "string" && /(?:^|\/)(?:thatsit-pebble|using-pebble-ui)\/SKILL\.md$/.test(path.replace(/^~(?=\/)/, home))) return true;
+		}
+	}
+	return false;
+}
+
+export const PEBBLE_NOTE_MARK = "[pi-guard] Pebble Alloy + pebble-ui rules";
+
+/** The note appended to a Pebble Alloy edit's result: departures spotted + pointer to thatsit-pebble skill. */
+export function pebbleNote(departures: string[], skillAlreadyRead: boolean): string {
+	const head = skillAlreadyRead
+		? `${PEBBLE_NOTE_MARK} (~/.pi/agent/skills/thatsit-pebble/SKILL.md):`
+		: `${PEBBLE_NOTE_MARK}: read ~/.pi/agent/skills/thatsit-pebble/SKILL.md before finalizing Alloy screens, manifest, mdbl.c, or PKJS. Key invariants: mdbl.c 5120/45056/21504 mirrored in manifest, map only used pebble-ui modules (mc.xsa <= 42,100 B), sdk GColor has 10 colors, Timer.repeat cleared in onUndisplaying, cached Styles, lazy push/importNow, serialized PKJS sends, tour.sh + show_image checkpoints.`;
+	return departures.length ? [head, ...departures.map((d) => `- ${d}`)].join("\n") : head;
+}
+
 /** `raw` as an absolute path: `~` and `$HOME` expanded, a relative path resolved against `cwd`. */
 export function absPath(raw: string, cwd: string, home: string): string {
 	const expanded = raw.replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home);
