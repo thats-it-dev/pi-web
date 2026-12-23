@@ -454,3 +454,45 @@ test("phone: badge, row, thread full screen, back returns to the parent chat", a
 	await expect(page.locator("pi-composer")).toBeVisible();
 	await expect(page).toHaveURL(new RegExp(`#/s/${SUBAGENT_SESSION}$`));
 });
+
+test("question dialog: shows a tappable card instead of auto-opening, closing sheet keeps it waiting", async ({ page }) => {
+	await startChat(page, "hi");
+	await expect(page.locator("pi-messages")).toContainText("Hello world");
+
+	await page.getByLabel("Message").fill("/ask");
+	await page.getByRole("button", { name: "send" }).click();
+
+	const card = page.locator("pi-session .dialog-card");
+	await expect(card).toBeVisible();
+	await expect(card).toContainText("[Choice] Pick one");
+	await expect(card).toContainText("2 options");
+	// The chat stays unobstructed: no sheet auto-opened over it.
+	await expect(page.locator("tk-sheet")).toHaveCount(0);
+	await expect(page.locator("pi-messages")).toBeVisible();
+
+	// Tapping the card opens the question sheet; closing it collapses back to the card without cancelling.
+	await card.click();
+	const sheet = page.locator("tk-sheet");
+	await expect(sheet.getByRole("button", { name: "Alpha" })).toBeVisible();
+	await expect(sheet.getByRole("button", { name: "Beta" })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(sheet).toHaveCount(0);
+	await expect(card).toBeVisible();
+
+	// Re-open the card and pick an answer.
+	await card.click();
+	await sheet.getByRole("button", { name: "Alpha" }).click();
+	await expect(sheet).toHaveCount(0);
+	await expect(card).toHaveCount(0);
+	await expect(page.locator("tk-toasts")).toContainText("picked:Alpha");
+
+	// Explicit dismiss inside the sheet cancels the dialog.
+	await page.getByLabel("Message").fill("/ask");
+	await page.getByRole("button", { name: "send" }).click();
+	await expect(card).toBeVisible();
+	await card.click();
+	await sheet.getByRole("button", { name: "dismiss" }).click();
+	await expect(sheet).toHaveCount(0);
+	await expect(card).toHaveCount(0);
+	await expect(page.locator("tk-toasts")).toContainText("dismissed");
+});
