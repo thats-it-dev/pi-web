@@ -1298,15 +1298,15 @@ export function styleRulesOf(skillMd: string): string | undefined {
 	return (end >= 0 ? rest.slice(0, end) : rest).trimEnd();
 }
 
-/** True when the branch holds a read of the thatsit-app SKILL.md (by any spelling of home, or through the symlink's
- *  target): its rules are then already in the context. */
+/** True when the branch holds a read of the thatsit-app or thatsit-kit SKILL.md (by any spelling of home, or through
+ *  the symlink's target): the kit style rules are then already in the context. */
 export function skillRead(branch: Iterable<unknown>, home: string): boolean {
 	for (const raw of branch) {
 		const e = raw as Entry;
 		if (e.type !== "message" || e.message?.role !== "assistant" || !Array.isArray(e.message.content)) continue;
 		for (const c of e.message.content as ToolCallPart[]) {
 			const path = c.arguments?.path;
-			if (c.type === "toolCall" && c.name === "read" && typeof path === "string" && /(?:^|\/)thatsit-app\/SKILL\.md$/.test(path.replace(/^~(?=\/)/, home))) return true;
+			if (c.type === "toolCall" && c.name === "read" && typeof path === "string" && /(?:^|\/)(?:thatsit-app|thatsit-kit)\/SKILL\.md$/.test(path.replace(/^~(?=\/)/, home))) return true;
 		}
 	}
 	return false;

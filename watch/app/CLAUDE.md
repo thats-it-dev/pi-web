@@ -3,7 +3,7 @@
 Alloy watchapp (not a watchface): JavaScript runs on the watch via the Moddable SDK, UI is Piu via the pebble-ui library. Targets emery (Pebble Time 2) only.
 
 - Watch code: `src/embeddedjs/` (ES modules; every module must be listed in `manifest.json`). Entry is `main.js`; screens are in `windows/`.
-- UI is pebble-ui, the submodule `watch/pebble-ui`: run `git submodule update --init` before `pebble build`. See the `using-pebble-ui` skill.
+- UI is pebble-ui, the submodule `watch/pebble-ui`: run `git submodule update --init` before `pebble build`. See the `thatsit-pebble` skill.
 - Phone code: `src/pkjs/` (plain ES5, CommonJS, `@rebble/clay`). Talks to the hub and relays over AppMessage.
 - AppMessage keys are `pebble.messageKeys` in `package.json`; add new keys there first (a test checks `main.js` `KEYS` against them). The MSG/CMD protocol tables are in `../PROTOCOL.md`; the hub routes and frames in `../../docs/watch-api.md`.
 - Settings (Clay): Hub URL and Dark theme.
