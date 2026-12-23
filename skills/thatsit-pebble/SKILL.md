@@ -65,7 +65,9 @@ Every app maps `pebble-ui/sdk`, `pebble-ui/View`, `pebble-ui/WindowStack`.
 
 - **Piu globals (NEVER import)**: `Application`, `Container`, `Column`, `Row`, `Content`, `Label`, `Text`, `Port`, `RoundRect`, `Skin`, `Style`, `Texture`, `Behavior` are built-in globals — never import them from `pebble-ui/sdk`!
 - **10-color `sdk` palette**: `pebble-ui/sdk`'s `GColor` has ONLY `Clear`, `Black`, `DarkGray`, `LightGray`, `White`, `Red`, `DarkCandyAppleRed`, `Yellow`, `JaegerGreen`, `BlueMoon`. `GColor.Blue`/`Orange`/`Purple`/`Green`/`IslamicGreen` are **`undefined`** there and throw `pebble-ui: <opt> is undefined`! Use 6-digit hex (`"#AA00AA"`, `"#FF5500"`, snapped to `00/55/AA/FF`) or map `pebble-ui/colors` (2 kB). Always pass `background` to `ActionMenu` and `StatsScreen`.
-- **Watch timers (`import Timer from "timer"`)**: Moddable XS has **no `setInterval`/`setTimeout`** on the watch! Start `this.timer = Timer.repeat(fn, ms)` in `onDisplaying`/`onDisplayed`, and ALWAYS clear in `onUndisplaying(c)` (`Timer.clear(this.timer); super.onUndisplaying(c);`).
+- **Watch timers (`import Timer from "timer"`, `import Time from "time"`)**: Moddable XS has **no `setInterval`/`setTimeout`** on the watch! Start `this.view.timer = Timer.repeat(fn, ms)` in `onDisplaying`/`onDisplayed`, and ALWAYS clear in `onUndisplaying(c)` (`Timer.clear(this.view.timer); this.view.timer = undefined; super.onUndisplaying(c);`). `Time.ticks` is a **property** (ms), NEVER a function (`Time.ticks`, not `Time.ticks()`).
+- **Vibration (`import Vibes from "pebble/vibes"`)**: Supplied directly by the Pebble platform system mod — **NEVER** map `"pebble/vibes"` in `manifest.json` `"modules"` or `"include"` (resolving the SDK's `vibes` dir pulls in `vibes.c` and fails with `### Error: mod cannot contain native code`). Use `Vibes.doublePulse()` / `shortPulse()` / `longPulse()` (avoid `Vibes.pattern([...])` — the SDK wrapper declares no parameters).
+- **`View.Behavior` extensibility (`TypeError: set <prop>: not extensible`)**: Declare all mutable window state on the `View` subclass in `constructor(data)` (`this.left = ...; this.timer = undefined;`) and read/mutate via `this.view.<prop>` inside `Behavior` handlers rather than assigning new properties onto `this` (`Behavior`) at runtime.
 - **No Style or Bitmap leaks**: cache `textLayerStyle(font, color, align)` in a module map (`styles[k] ??= textLayerStyle(...)`) and mutate `.string` in place — NEVER allocate `new Style`/`textLayerStyle`/`StatusBar` inside a tick/update handler. Call `bitmapSkin(id)` per window instance, NEVER at module scope.
 - **Port drawing**: attach a `Behavior` (`Port($, { left, right, top, height, Behavior: MyPortBehavior })`) and draw inside `onDraw(port, x, y, w, h)` using `port.fillColor(color, x, y, w, h)` with **`port.width` and `port.height`** (never `class extends Port`, never `port.drawRect`). Call `port.invalidate()` to redraw.
 - **Behavior signatures & Templates**: every `View.Behavior` handler receives **`(container)`** as its first parameter (`onDisplaying(c)`, `onPressUp(c)`, `onPressDown(c)`, `onPressSelect(c)`, `onPressBack(c)`) — access children via `c.content(i)` / `c.first` / `c.last`, never `this._content`! Return `true` to consume (`onPressBack` auto-pops unless consumed). Use `new $.Item(...)`, never `$.Item(...)`.
@@ -104,13 +106,13 @@ class BarBehavior extends Behavior {
 
 class HomeBehavior extends View.Behavior {
 	onDisplaying(c) {
-		this.sec = 60;
-		this.timer = Timer.repeat(() => { if (this.sec > 0) this.sec -= 1; c.content(1).string = String(this.sec); }, 1000);
+		this.view.sec = 60;
+		this.view.timer = Timer.repeat(() => { if (this.view.sec > 0) this.view.sec -= 1; c.content(1).string = String(this.view.sec); }, 1000);
 	}
-	onUndisplaying(c) { if (this.timer !== undefined) Timer.clear(this.timer); this.timer = undefined; super.onUndisplaying(c); }
-	onPressUp(c) { this.sec += 10; c.content(1).string = String(this.sec); c.content(2).pct = Math.min(100, this.sec); c.content(2).invalidate(); return true; }
+	onUndisplaying(c) { if (this.view.timer !== undefined) Timer.clear(this.view.timer); this.view.timer = undefined; super.onUndisplaying(c); }
+	onPressUp(c) { this.view.sec += 10; c.content(1).string = String(this.view.sec); c.content(2).pct = Math.min(100, this.view.sec); c.content(2).invalidate(); return true; }
 	onPressSelect(c) {
-		WindowStack.current.push("pebble-ui/ActionMenu", { items: ["Reset"], background: GColor.JaegerGreen, onSelect: () => { this.sec = 60; c.content(1).string = "60"; } });
+		WindowStack.current.push("pebble-ui/ActionMenu", { items: ["Reset"], background: GColor.JaegerGreen, onSelect: () => { this.view.sec = 60; c.content(1).string = "60"; } });
 		return true;
 	}
 }
@@ -124,7 +126,7 @@ const HomeScreen = Container.template($ => ({
 	],
 }));
 
-export default class HomeView extends View { static get Behavior() { return HomeBehavior } get Template() { return HomeScreen } }
+export default class HomeView extends View { constructor(d) { super(d); this.sec = 60; this.timer = undefined; } static get Behavior() { return HomeBehavior } get Template() { return HomeScreen } }
 ```
 
 ## 7. Wrong → Right
@@ -137,3 +139,5 @@ export default class HomeView extends View { static get Behavior() { return Home
 - **Wrong**: `setInterval`, un-cleared `Timer.repeat`, or `textLayerStyle` inside tick → **Right**: `Timer.repeat` + `Timer.clear` in `onUndisplaying` + cached Styles.
 - **Wrong**: `push("pebble-ui/dialogs", ...)` or `importNow` in `Template` → **Right**: `push(importNow("pebble-ui/dialogs").MessageDialog, ...)` in handler.
 - **Wrong**: module-scope `bitmapSkin(1)`, `pebble-clay`, or parallel `Pebble.sendAppMessage` loop → **Right**: per-window `bitmapSkin(1)`, `@rebble/clay`, serialized PKJS queue with 100 ms post-ACK gap.
+- **Wrong**: mapping `"pebble/vibes"` in `manifest.json`, `Vibes.pattern([...])`, or `Time.ticks()` → **Right**: bare `import Vibes from "pebble/vibes"` with no manifest entry + `Vibes.doublePulse()`, and `Time.ticks` (property, not function).
+- **Wrong**: adding new fields onto `this` inside `View.Behavior` (`TypeError: set <prop>: not extensible`) → **Right**: pre-declare mutable fields on `View` in `constructor(data)` and mutate `this.view.<prop>`.

@@ -78,7 +78,7 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 			name: "show_image",
 			label: "Show image",
 			description:
-				"Display an image file from the working directory in the conversation (PNG, JPEG, GIF or WebP, up to 2 MB; downscale larger files first). Use it for screenshots and generated images; it is displayed in the conversation and you also see it unless see is false.",
+				"Display an image file from the working directory in the conversation (PNG, JPEG, GIF or WebP, up to 2 MB; downscale larger files first). Use it for screenshots and generated images (never for text); it is displayed in the conversation and you also see it unless see is false.",
 			parameters: Type.Object({
 				path: Type.String({ description: "Path to the image file, absolute or relative to the working directory" }),
 				caption: Type.Optional(Type.String({ description: "Short caption shown with the image" })),
@@ -93,7 +93,7 @@ export default function piWebBridge(pi: PiApi, opts: BridgeOptions = {}): void {
 			name: "preview",
 			label: "Preview",
 			description:
-				"Show Michael a live, clickable preview in pi-web's Preview panel (and in his phone's browser). Call it with cwd after the first visual change to an app and before any PR, then ask Michael to look (one line ending in a question) and end your turn; the page live-reloads as you edit. Call it with dir or file for an HTML mockup or prototype (no arguments returns a scratch folder to write the mockup in). Call it with emulator to show the running Pebble emulator; that opens by itself after the first emulator install of a session. Tailnet only; one preview per session; it stays up while the session is open in pi-web and comes back when the session resumes.",
+				"Show Michael a live, clickable preview in pi-web's Preview panel (and in his phone's browser). Call it with cwd after the first visual change to an app and before any PR, then ask Michael to look (one line ending in a question) and end your turn (don't send pictures of the preview); the page live-reloads as you edit. Call it with dir or file for an HTML mockup or prototype (no arguments returns a scratch folder to write the mockup in). Call it with emulator to show the running Pebble emulator; that opens by itself after the first emulator install of a session. Tailnet only; one preview per session; it stays up while the session is open in pi-web and comes back when the session resumes.",
 			parameters: Type.Object({
 				cwd: Type.Optional(Type.String({ description: "A Vite app checkout (has a dev script): start its dev server and show it" })),
 				dir: Type.Optional(Type.String({ description: "A folder of static files (an HTML mockup or prototype): serve it and show it" })),

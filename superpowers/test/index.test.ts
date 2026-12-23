@@ -54,6 +54,7 @@ test("catalog: name, description and path of each manual skill; empty for a miss
 	assert.ok(text.startsWith(MARKER));
 	assert.match(text, new RegExp(`- brainstorming: Use when design questions are open \\(${join(dir, "brainstorming", "SKILL.md").replace(/[/.]/g, "\\$&")}\\)`));
 	assert.match(text, /do the work/);
+	assert.match(text, /ask_user_question/);
 	assert.ok(text.length < 1200, `the catalog stays short: ${text.length} chars`);
 	assert.equal(catalog(join(dir, "missing")), "");
 });

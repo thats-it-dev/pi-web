@@ -2,6 +2,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { lintKitFiles } from "../kit/lint/index.ts";
+import { lintAtprotoFiles } from "../skills/thatsit-atproto/lint/index.ts";
+import { lintPebbleFiles } from "../skills/thatsit-pebble/lint/index.ts";
 
 export type Block = { block: true; reason: string };
 
@@ -1379,30 +1382,20 @@ export function kitPatternIds(path: string, text: string): string[] {
 	return KIT_PICKS.filter(([, re]) => re.test(t)).map(([id]) => id);
 }
 
-const RESERVED_KIT_RE = /(?:^|[}\n;`])\s*\.(form|card|rows|empty|notice|kv|icon-btn|switch|seg|dot|badge|status)(?:\.[a-z0-9_-]+|\[[^\]]+\])?\s*\{/i;
-
-const KIT_DEPARTURES: [RegExp, (m: RegExpMatchArray) => string][] = [
-	[/<dialog\b/i, () => "This edit builds a `<dialog>` by hand: a settings dialog is `tk-sheet` with `.form` (already in `sharedStyles`), and a confirmation is `tk-confirm`."],
-	[/<path\s[^>]*\bd=/i, () => "Pasted SVG: icons come from the kit (`SETTINGS_ICON`, `TRASH_ICON`, …, `ICONS[name]`, see below); ask for a missing one instead of pasting a path."],
-	[/:\s*(#[0-9a-f]{3,8})\b/i, (m) => `Hex colour ${m[1]}: colours are kit tokens (\`var(--primary)\`, \`var(--text-muted)\`, …), never a value.`],
-	[/\bfont-family\s*:(?!\s*(?:var\(--font-[\w-]+\)|inherit)\b)/i, () => "`font-family` in app code: the kit sets type; `var(--font-body)`, `var(--font-display)` or `var(--font-mono)` at most."],
-	[/\bborder-radius\s*:\s*(?!0(?:\s|;|$)|50%|999px|var\(--radius\))\d/i, () => "`border-radius` with a value: use `var(--radius)`; pills/circles use `999px`/`50%`."],
-	[/>\s*goal reached!?\s*</i, () => 'Inserted inline "goal reached" text: transient alerts belong in `toast("Goal reached")` (listen to `@tk-goal-reached` on `tk-progress` and mount `<tk-toasts>`).'],
-	[/\baside-badge\s*=\s*(?:""|''|\$\{[^}]*["'][•·.*\-–—]["'][^}]*\}|["'][•·.*\-–—]["'])/, () => 'Empty or punctuation-only `aside-badge`: omit `aside-badge` unless showing a real count or short label.'],
-	[/>\s*☰\s*</, () => 'Raw unicode `☰`: use `<tk-header>` inside `<tk-shell>` or import `MENU_ICON` from the kit.'],
-	[RESERVED_KIT_RE, (m) => `Re-declared or collided with reserved \`sharedStyles\` class \`.${m[1]}\`: \`sharedStyles\` already ships it; remove duplicate CSS or rename your custom class.`],
-	[/\bbackground(?:-color)?\s*:\s*var\(\s*--primary\s*\)[^}]*\bcolor\s*:\s*var\(\s*--bg\s*\)|\bcolor\s*:\s*var\(\s*--bg\s*\)[^}]*\bbackground(?:-color)?\s*:\s*var\(\s*--primary\s*\)/i, () => "Low light-mode contrast: `var(--bg)` text on `var(--primary)` fails WCAG AA (~1.7:1). Use `.btn` or `.seg button.on` instead."],
-	[/\b(?:input|select|textarea)\b[^{]*\{[^}]*\bfont-size\s*:\s*(?:1[0-5]|[0-9])(?:\.\d+)?px\b/i, () => "Form control `font-size` under `16px` triggers iOS Safari zoom: keep `sharedStyles`'s `16px` input/select styling."],
-];
-
-/** What an edit builds by hand that the kit provides, one line each; empty when nothing does. */
-export function kitDepartures(text: string): string[] {
+function formatLintDepartures(findings: { rule: string; message: string; fix: string }[]): string[] {
+	const seen = new Set<string>();
 	const out: string[] = [];
-	for (const [re, say] of KIT_DEPARTURES) {
-		const m = re.exec(text);
-		if (m) out.push(say(m));
+	for (const f of findings) {
+		if (seen.has(f.rule)) continue;
+		seen.add(f.rule);
+		out.push(`${f.message} ${f.fix}`);
 	}
 	return out;
+}
+
+/** What an edit builds by hand that the kit provides, one line each; empty when nothing does. */
+export function kitDepartures(text: string, relPath = "edit.ts"): string[] {
+	return formatLintDepartures(lintKitFiles([{ path: relPath, content: text }], { partial: true }));
 }
 
 export const KIT_PATTERNS_MARK = "[pi-guard] Kit patterns for this change, from https://kit.thatsit.app/ (no fetch needed).";
@@ -1425,23 +1418,9 @@ export function atprotoEdit(relPath: string, text: string): boolean {
 	);
 }
 
-const ATPROTO_DEPARTURES: [RegExp, () => string][] = [
-	[/\boffline_access\b/, () => 'Non-standard OIDC scope `offline_access`: remove it; ATProto OAuth grants refresh tokens via `grant_types: ["authorization_code", "refresh_token"]` and granular `repo:<nsid>` scopes.'],
-	[/\btransition:generic\b/, () => "Broad `transition:generic` scope: request granular `atproto repo:<nsid> ...` scopes instead."],
-	[/application_type["']?\s*:\s*["']web["'][\s\S]{0,600}http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])/i, () => "Loopback `http://` redirect URI on `application_type: \"web\"`: ATProto auth servers reject non-`https:` web redirects."],
-	[/com\.atproto\.repo\.(?:putRecord|createRecord|applyWrites)(?!#)(?![\s\S]{0,360}\bvalidate\s*:\s*false\b)/, () => "Custom-namespace repo write missing `validate: false`: Bluesky PDSes reject unknown custom lexicons unless `validate: false` is passed."],
-	[/\.restore\s*\([^)]*\)[\s\S]{0,240}catch\s*(?:\([^)]*\))?\s*\{(?![\s\S]{0,240}(?:Token|Revok|Revoc|Invalid|Auth|status|401|400|deleted))[\s\S]{0,240}removeItem\s*\(/i, () => "Offline-hostile `restore()` catch clears stored DID unconditionally: keep `DID_KEY` on network errors and clear only on explicit revocation (`TokenInvalidError`/`TokenRevokedError`/`deleted`)."],
-	[/for\s*\([^\n]*<\s*(?:[1-9]|1[0-9]|20)\b[^\n]*\)[\s\S]{0,360}listRecords/, () => "Hard-capped `listRecords` loop (`page < N`): paginate with `do { ... cursor = res.cursor; } while (cursor)` until exhausted and keep `cid`."],
-	[/\bflush\s*\([^)]*\)[^{]*\{[\s\S]{0,900}\b(?:newKey|TID\.nextStr)\s*\(/, () => "TID rkey minted inside `flush()`: mint `rkey` at event creation time and reuse it in `flush()` so offline timestamps are exact and retries are idempotent."],
-	[/adoptShared\s*\([^)]*\)[^{]*\{(?![\s\S]{0,700}(?:filter\s*\([^)]*!==|upsert|replace|findIndex))[\s\S]{0,700}if\s*\(\s*![^;{}]*\.some\s*\([\s\S]{0,80}===\s*[^;{}]*\.id/i, () => "`adoptShared` skips updates when ID already exists: upsert geometry/keymap/name in place on pull."],
-	[/function\s+importId\s*\([^)]*\)[^{]*\{(?![\s\S]{0,400}(?:hash|sha|fingerprint|digest|fnv))[\s\S]{0,400}\}/i, () => "`importId` uses filename slug alone: combine a readable slug with a deterministic content fingerprint so identically named files never collide."],
-];
-
 /** ATProto local-first sync & identity anti-patterns spotted in an edit; empty when clean. */
-export function atprotoDepartures(text: string): string[] {
-	const out: string[] = [];
-	for (const [re, say] of ATPROTO_DEPARTURES) if (re.test(text)) out.push(say());
-	return out;
+export function atprotoDepartures(text: string, relPath = "src/sync.ts"): string[] {
+	return formatLintDepartures(lintAtprotoFiles([{ path: relPath, content: text }]));
 }
 
 /** True when the branch holds a read of the thatsit-atproto SKILL.md. */
@@ -1467,8 +1446,6 @@ export function atprotoNote(departures: string[], skillAlreadyRead: boolean): st
 	return departures.length ? [head, ...departures.map((d) => `- ${d}`)].join("\n") : head;
 }
 
-const PEBBLE_SDK_GCOLORS = new Set(["Clear", "Black", "DarkGray", "LightGray", "White", "Red", "DarkCandyAppleRed", "Yellow", "JaegerGreen", "BlueMoon"]);
-
 /** True when an edited file path or content touches a Pebble Alloy watchapp (embeddedjs, pkjs, mdbl.c, pebble-ui). */
 export function pebbleEdit(relPath: string, text: string): boolean {
 	if (/^(?:node_modules|dist|build|test|e2e|kit|guard|skills)\//.test(relPath) || /\.test\.[tj]s$/i.test(relPath)) return false;
@@ -1480,72 +1457,13 @@ export function pebbleEdit(relPath: string, text: string): boolean {
 
 /** Pebble Alloy + pebble-ui anti-patterns spotted in an edit; empty when clean. */
 export function pebbleDepartures(relPath: string, text: string): string[] {
-	const out: string[] = [];
 	const p = relPath.replace(/\\/g, "/");
-	const isMdbl = /(?:^|\/)mdbl\.c$/i.test(p);
-	const isManifest = /(?:^|\/)manifest\.json$/i.test(p);
-	const isPkjs = /(?:^|\/)pkjs\//i.test(p);
-	const isPkg = /(?:^|\/)package\.json$/i.test(p);
-	const isWatchJs = !isMdbl && !isManifest && !isPkjs && !isPkg && /\.(?:m?js)$/i.test(p);
-
-	if (isMdbl || /\bmoddable_createMachine\b/.test(text)) {
-		if (/#include\s*[<"]moddable\.h[">]/.test(text)) {
-			out.push("`<moddable.h>` does not exist in Pebble SDK: include only `<pebble.h>` and call `moddable_createMachine(&(ModdableCreationRecord){ ... })`.");
-		}
-		const stack = /\.stack\s*=\s*(\d+)/.exec(text);
-		const slot = /\.slot\s*=\s*(\d+)/.exec(text);
-		const chunk = /\.chunk\s*=\s*(\d+)/.exec(text);
-		if ((stack && Number(stack[1]) < 5120) || (slot && Number(slot[1]) < 45056) || (chunk && Number(chunk[1]) < 21504)) {
-			out.push("Undersized `mdbl.c` machine heaps: keep `.stack >= 5120`, `.slot = 45056`, `.chunk = 21504` (never shrink slot/chunk to fit code).");
-		}
-	}
-	if (isManifest || /"modules"\s*:\s*\{[\s\S]*"pebble-ui\//.test(text)) {
-		if (/pebble-ui\/manifest\.json/.test(text)) {
-			out.push("Manifest includes `pebble-ui/manifest.json`: compiles all 20 modules and overruns the 42,100 B emulator ceiling; map only the modules you use.");
-		}
-		if (/"pebble-ui\/[^"]+"\s*:\s*"(?:\.\/|pebble-ui\/)/.test(text)) {
-			out.push("Manifest `pebble-ui/*` path must be relative to `src/embeddedjs/` (e.g. `../../pebble-ui/modules/Menu`).");
-		}
-	}
-	if (isPkg || isPkjs) {
-		if (/["']pebble-clay["']/.test(text)) {
-			out.push("Legacy `pebble-clay` breaks emery/gabbro builds: use `@rebble/clay`.");
-		}
-	}
-	if (isPkjs && /\b(?:for|while)\s*\([^)]*\)\s*\{[\s\S]{0,300}Pebble\.sendAppMessage\s*\(/.test(text)) {
-		out.push("`Pebble.sendAppMessage` called inside a loop: serialize sends through a 1-at-a-time queue with a ~100 ms post-ACK gap.");
-	}
-	if (isWatchJs || /pebble-ui\//.test(text)) {
-		const piuImp = /import\s*\{[^}]*\b(Port|Container|Label|Text|Content|Column|Row|Skin|Style|Texture|Behavior|Application|RoundRect)\b[^}]*\}\s*from\s*["']pebble-ui\/sdk["']/.exec(text);
-		if (piuImp) {
-			out.push(`\`${piuImp[1]}\` is a built-in Piu global, not exported by \`pebble-ui/sdk\`: remove it from the import.`);
-		}
-		if (/\bextends\s+Port\b|\bport\.drawRect\s*\(/.test(text)) {
-			out.push("Piu `Port` is configured via `Port($, { ..., Behavior })` and drawn with `port.fillColor(color, x, y, w, h)` (never `extends Port` or `port.drawRect`).");
-		}
-		if (/import\s*\{[^}]*\bGColor\b[^}]*\}\s*from\s*["']pebble-ui\/sdk["']/.test(text) && !/from\s*["']pebble-ui\/colors["']/.test(text)) {
-			const badColors = [...text.matchAll(/\bGColor\.([A-Za-z0-9_]+)\b/g)].map((m) => m[1]).filter((c) => !PEBBLE_SDK_GCOLORS.has(c));
-			if (badColors.length) {
-				out.push(`\`GColor.${badColors[0]}\` is undefined in \`pebble-ui/sdk\` (crashes at runtime): use hex (\`"#00AA00"\`) or import \`GColor\` from \`pebble-ui/colors\`.`);
-			}
-		}
-		if (/\.push\s*\(\s*["']pebble-ui\/(?:dialogs|lists)["']/.test(text)) {
-			out.push("`pebble-ui/dialogs` and `pebble-ui/lists` have named exports only: push `importNow(\"pebble-ui/dialogs\").MessageDialog` (or `.CheckboxList`) inside the handler.");
-		}
-		if (!isPkjs && /\b(?:setInterval|setTimeout)\s*\(/.test(text)) {
-			out.push("Browser `setInterval`/`setTimeout` are unavailable in Moddable XS watch JS: import `Timer` from `\"timer\"` (`Timer.repeat`/`Timer.set`/`Timer.clear`).");
-		}
-		if (/\bTimer\.repeat\s*\(/.test(text) && (!/\bTimer\.clear\s*\(/.test(text) || !/\bonUndisplaying\s*\(/.test(text))) {
-			out.push("`Timer.repeat()` started without `Timer.clear()` inside `onUndisplaying(container)`.");
-		}
-		if (/\bTimer\.repeat\s*\([\s\S]{0,400}\b(?:new\s+Style|textLayerStyle)\s*\(/.test(text)) {
-			out.push("Allocating `Style`/`textLayerStyle` inside `Timer.repeat` leaks chunk heap until the next window slide: cache styles in a module map.");
-		}
-		if (/(?<!new\s+)\$\.Item\s*\(/.test(text)) {
-			out.push("Calling `$.Item(...)` without `new` passes `$` as `this`: use `new $.Item(...)`.");
-		}
-	}
-	return out;
+	const findings = lintPebbleFiles([{ path: p, content: text }]).filter((f) => {
+		// Partial edit hunks in mdbl.c may not include moddable_createMachine.
+		if (/(?:^|\/)mdbl\.c$/i.test(p) && f.rule === "mdbl-bad-header" && !/#include\s*[<"]moddable\.h[">]/.test(text) && !/\bmoddable_createMachine\b/.test(text)) return false;
+		return true;
+	});
+	return formatLintDepartures(findings);
 }
 
 /** True when the branch holds a read of the thatsit-pebble (or using-pebble-ui) SKILL.md. */

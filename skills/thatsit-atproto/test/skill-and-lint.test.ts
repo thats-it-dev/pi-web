@@ -24,6 +24,14 @@ describe("thatsit-atproto SKILL.md", () => {
 		assert.match(SKILL_MD, /adoptShared/);
 		assert.match(SKILL_MD, /fingerprint/i);
 		assert.match(SKILL_MD, /disambiguateLabels/);
+		assert.match(SKILL_MD, /lexicon\.garden/);
+		assert.match(SKILL_MD, /lexicon\.community/);
+		assert.match(SKILL_MD, /pdsls\.dev/);
+		assert.match(SKILL_MD, /goat lex resolve/);
+		assert.match(SKILL_MD, /goat lex lint/);
+		assert.match(SKILL_MD, /goat lex breaking/);
+		assert.match(SKILL_MD, /_lexicon\./);
+		assert.match(SKILL_MD, /app\.thatsit\.<subdomain>\.<name>/);
 	});
 });
 
@@ -205,5 +213,35 @@ describe("atproto-lint", () => {
 		]);
 		assert.deepEqual(findings.map((f) => f.rule), ["float-in-record"]);
 		assert.match(formatAtprotoFindings(findings), /float-in-record/);
+	});
+
+	it("flags apex app.thatsit.<name> NSIDs, invalid number/float types, and maxGraphemes on arrays in lexicon schemas", () => {
+		const findings = lintAtprotoFiles([
+			{
+				path: "src/atproto/lexicons.ts",
+				content: `
+					export const apex = { lexicon: 1, id: "app.thatsit.settings", defs: {} };
+					export const rec = {
+						lexicon: 1,
+						id: "app.thatsit.demo.item",
+						defs: {
+							main: {
+								type: "record",
+								key: "tid",
+								record: {
+									type: "object",
+									properties: {
+										score: { type: "number" },
+										tags: { type: "array", items: { type: "string" }, maxGraphemes: 50 },
+										okTags: { type: "array", items: { type: "string", maxGraphemes: 50 }, maxLength: 20 },
+									},
+								},
+							},
+						},
+					};
+				`,
+			},
+		]);
+		assert.deepEqual(findings.map((f) => f.rule), ["lexicon-apex-nsid", "lexicon-float-type", "lexicon-array-maxgraphemes"]);
 	});
 });

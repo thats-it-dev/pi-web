@@ -864,7 +864,7 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 				const seen = handed.get(kitDir) ?? new Set<string>();
 				const ids = kitPatternIds(rel, text).filter((id) => !seen.has(id));
 				const patterns = kit()?.filter((p) => ids.includes(p.id)) ?? [];
-				const departures = kitDepartures(text);
+				const departures = kitDepartures(text, rel);
 				if (patterns.length || departures.length) {
 					addNote(event.toolCallId, kitPatternNote(patterns, departures));
 					for (const p of patterns) seen.add(p.id);
@@ -873,7 +873,7 @@ export default function piGuard(pi: PiApi, gitNeedsPr: (dir: string) => boolean 
 			}
 			const relAny = abs.startsWith(`${scope}/`) ? abs.slice(scope.length + 1) : (rel ?? basename(abs));
 			if (atprotoEdit(relAny, text)) {
-				const departures = atprotoDepartures(text);
+				const departures = atprotoDepartures(text, relAny);
 				const readAlready = atprotoSkillRead(branch(), home);
 				if (departures.length || (!atprotoHanded.has(scope) && !readAlready)) {
 					addNote(event.toolCallId, atprotoNote(departures, readAlready));

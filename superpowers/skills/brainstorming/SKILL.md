@@ -98,6 +98,8 @@ That's the whole message.
 
 ## The Conversation
 
+**Always call the `ask_user_question` tool** whenever you need Michael to clarify a requirement, confirm an approach, or choose between options — never end a turn with a clarifying question in plain assistant text alone. Share brief findings/context if needed, then invoke `ask_user_question` (with concrete options and your recommendation when choices can be named).
+
 Ask a question only when the answer would change what gets built and
 neither the request nor the project answers it. Otherwise, state your
 call and your reason as a proposal they can correct, and move the work
