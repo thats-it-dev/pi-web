@@ -4,6 +4,9 @@
 const HUB_KEY = "pi-web:hub";
 const THEME_KEY = "pi-web:theme";
 const TYPE_KEY = "pi-web:session-type";
+const COMPACT_KEY = "pi-web:compact";
+
+export const COMPACT_EVENT = "pi-compact-change";
 
 import type { SessionType } from "../../../shared/src/protocol.ts";
 
@@ -63,4 +66,13 @@ export function getSessionType(): SessionType {
 
 export function setSessionType(t: SessionType): void {
 	write(TYPE_KEY, t);
+}
+
+export function getCompactMode(): boolean {
+	return read(COMPACT_KEY) !== "0";
+}
+
+export function setCompactMode(on: boolean): void {
+	write(COMPACT_KEY, on ? null : "0");
+	if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(COMPACT_EVENT, { detail: on }));
 }

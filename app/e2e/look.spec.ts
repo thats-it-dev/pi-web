@@ -154,3 +154,79 @@ test("header stays pinned", async ({ page, isMobile }) => {
 	await page.locator("pi-session .scroll").evaluate((el) => el.scrollBy(0, -1));
 	await expect.poll(async () => (await header.boundingBox())?.y).toBe(0);
 });
+
+// sharedStyles' .empty and accordion <details>/<summary> rules must not bleed into pi-web's welcome canvas or chat disclosures.
+test("kit sharedStyles do not add dashed borders or accordion padding to chat views", async ({ page, isMobile }) => {
+	test.skip(isMobile, "desktop once is enough");
+	await page.goto("/#/new");
+	const welcome = page.locator("pi-new-chat .welcome");
+	await expect(welcome).toBeVisible();
+	const welcomeStyle = await welcome.evaluate((el) => {
+		const s = getComputedStyle(el);
+		return { top: s.borderTopStyle, right: s.borderRightStyle, bottom: s.borderBottomStyle, left: s.borderLeftStyle };
+	});
+	expect(welcomeStyle).toEqual({ top: "none", right: "none", bottom: "none", left: "none" });
+
+	await page.goto("/#/s/e2e-plan-session");
+	const work = page.locator("pi-messages details.work").first();
+	await expect(work).toBeVisible();
+	await expect(work.locator("> summary")).toContainText("worked · 1 tool call");
+	// Tool call stays collapsed inside the compact work group until clicked.
+	const tool = page.locator("pi-messages details.tool").first();
+	await expect(tool).toBeHidden();
+	await work.locator("> summary").click();
+	await expect(tool).toBeVisible();
+	const toolMetrics = await tool.evaluate((el) => {
+		const s = getComputedStyle(el);
+		const sum = el.querySelector("summary")!;
+		const ss = getComputedStyle(sum);
+		const after = getComputedStyle(sum, "::after");
+		return {
+			paddingTop: s.paddingTop,
+			paddingBottom: s.paddingBottom,
+			summaryMinHeight: ss.minHeight,
+			height: Math.round(el.getBoundingClientRect().height),
+			afterContent: after.content,
+		};
+	});
+	expect(toolMetrics.paddingTop).toBe("0px");
+	expect(toolMetrics.paddingBottom).toBe("0px");
+	expect(toolMetrics.summaryMinHeight).toBe("0px");
+	expect(toolMetrics.height).toBeLessThan(38);
+	expect(toolMetrics.afterContent).toBe("none");
+
+	// Toggling compact mode off in Settings expands tool calls directly in the thread and persists.
+	await page.goto("/#/settings");
+	const compactGroup = page.getByRole("radiogroup", { name: "Compact mode" });
+	await expect(compactGroup.getByRole("radio", { name: "on" })).toHaveAttribute("aria-checked", "true");
+	await compactGroup.getByRole("radio", { name: "off" }).click();
+	await page.goto("/#/s/e2e-plan-session");
+	await expect(page.locator("pi-messages details.work")).toHaveCount(0);
+	await expect(page.locator("pi-messages details.tool").first()).toBeVisible();
+
+	// Toggling compact mode back on via the + chat menu collapses them again.
+	await page.getByRole("button", { name: "Chat options" }).click();
+	const compactSwitch = page.getByRole("switch", { name: /compact mode/i });
+	await expect(compactSwitch).toHaveAttribute("aria-checked", "false");
+	await compactSwitch.click();
+	await expect(compactSwitch).toHaveAttribute("aria-checked", "true");
+	await page.keyboard.press("Escape");
+	await expect(page.locator("pi-messages details.work")).toHaveCount(1);
+	await expect(page.locator("pi-messages details.tool").first()).toBeHidden();
+
+	await page.goto("/#/s/e2e-custom-session");
+	const think = page.locator("pi-messages details.think").first();
+	await expect(think).toBeVisible();
+	const thinkStyle = await think.evaluate((el) => {
+		const s = getComputedStyle(el);
+		const after = getComputedStyle(el.querySelector("summary")!, "::after");
+		return {
+			borderTop: s.borderTopStyle,
+			borderBottom: s.borderBottomStyle,
+			paddingTop: s.paddingTop,
+			paddingBottom: s.paddingBottom,
+			afterContent: after.content,
+		};
+	});
+	expect(thinkStyle).toEqual({ borderTop: "none", borderBottom: "none", paddingTop: "0px", paddingBottom: "0px", afterContent: "none" });
+});

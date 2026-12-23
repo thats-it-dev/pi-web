@@ -1,17 +1,18 @@
 import { LitElement, css, html, nothing } from "lit";
 import { sharedStyles, toast } from "@thatsit/kit";
 import { HubApi } from "../lib/api.ts";
-import { type ThemePref, getHubUrl, getTheme, normalizeHubUrl, setHubUrl, setTheme } from "../lib/settings.ts";
+import { COMPACT_EVENT, type ThemePref, getCompactMode, getHubUrl, getTheme, normalizeHubUrl, setCompactMode, setHubUrl, setTheme } from "../lib/settings.ts";
 import { PUSH_COPY, type PushStatus, browserPushEnv, disablePush, enablePush, pushStatus } from "../lib/push.ts";
 import type { UpdateStatus } from "../../../shared/src/protocol.ts";
 import { setVpDebug, vpDebugOn } from "../lib/vp-debug.ts";
 
 export class PiSettings extends LitElement {
-	static properties = { url: { state: true }, status: { state: true }, checking: { state: true }, theme: { state: true }, push: { state: true }, pushBusy: { state: true }, pushError: { state: true }, updateInfo: { state: true }, updateBusy: { state: true }, updateNote: { state: true } };
+	static properties = { url: { state: true }, status: { state: true }, checking: { state: true }, theme: { state: true }, compact: { state: true }, push: { state: true }, pushBusy: { state: true }, pushError: { state: true }, updateInfo: { state: true }, updateBusy: { state: true }, updateNote: { state: true } };
 	declare url: string;
 	declare status: { ok: boolean; text: string } | null;
 	declare checking: boolean;
 	declare theme: ThemePref;
+	declare compact: boolean;
 	declare push: PushStatus | null;
 	declare pushBusy: boolean;
 	declare pushError: string | null;
@@ -44,6 +45,7 @@ export class PiSettings extends LitElement {
 		this.status = null;
 		this.checking = false;
 		this.theme = getTheme();
+		this.compact = getCompactMode();
 		this.push = null;
 		this.pushBusy = false;
 		this.pushError = null;
@@ -124,9 +126,19 @@ export class PiSettings extends LitElement {
 		`;
 	}
 
+	private onCompactChange = () => {
+		this.compact = getCompactMode();
+	};
+
 	connectedCallback(): void {
 		super.connectedCallback();
+		window.addEventListener(COMPACT_EVENT, this.onCompactChange);
 		void this.refreshPush();
+	}
+
+	disconnectedCallback(): void {
+		window.removeEventListener(COMPACT_EVENT, this.onCompactChange);
+		super.disconnectedCallback();
 	}
 
 	private async refreshPush(): Promise<void> {
@@ -214,6 +226,16 @@ export class PiSettings extends LitElement {
 							setTheme(t);
 							this.theme = t;
 						}}>${t}</button>`,
+					)}
+				</div>
+				<h2>compact mode</h2>
+				<p class="hint">Collapse tool calls behind a status line. Click it to expand.</p>
+				<div class="seg" role="radiogroup" aria-label="Compact mode">
+					${(["off", "on"] as const).map(
+						(v) => html`<button role="radio" aria-checked=${this.compact === (v === "on") ? "true" : "false"} class=${this.compact === (v === "on") ? "on" : ""} @click=${() => {
+							setCompactMode(v === "on");
+							this.compact = v === "on";
+						}}>${v}</button>`,
 					)}
 				</div>
 				<h2>notifications</h2>

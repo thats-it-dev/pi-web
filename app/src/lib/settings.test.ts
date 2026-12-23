@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { afterEach, vi } from "vitest";
-import { defaultHubUrl, getSessionType, normalizeHubUrl, setSessionType } from "./settings.ts";
+import { defaultHubUrl, getCompactMode, getSessionType, normalizeHubUrl, setCompactMode, setSessionType } from "./settings.ts";
 
 describe("normalizeHubUrl", () => {
 	it("adds https and drops paths", () => {
@@ -30,5 +30,19 @@ describe("session type setting", () => {
 		expect(getSessionType()).toBe("chat");
 		m.set("pi-web:session-type", "junk");
 		expect(getSessionType()).toBe("code");
+	});
+});
+
+describe("compact mode setting", () => {
+	afterEach(() => vi.unstubAllGlobals());
+	it("defaults to on and round-trips off and on", () => {
+		const m = new Map<string, string>();
+		vi.stubGlobal("localStorage", { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, v), removeItem: (k: string) => m.delete(k) });
+		expect(getCompactMode()).toBe(true);
+		setCompactMode(false);
+		expect(getCompactMode()).toBe(false);
+		setCompactMode(true);
+		expect(getCompactMode()).toBe(true);
+		expect(m.has("pi-web:compact")).toBe(false);
 	});
 });

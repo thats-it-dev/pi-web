@@ -192,7 +192,8 @@ export const progressStyles = css`
 	.progress .glyph.failed { color: var(--accent); }
 	.progress .more, .progress .open-plan { padding: 4px 16px; font-size: 0.72rem; color: var(--text-muted); }
 	.progress .open-plan { color: var(--primary); }
-	.progress details { margin-top: 2px; }
+	.progress details, .progress details:last-of-type { margin-top: 2px; border: 0; padding: 0; }
+	.progress details > :not(summary) { margin-top: 0; }
 	.progress .bar { display: flex; height: 6px; margin: 6px 16px 2px; border-radius: 999px; overflow: hidden; background: var(--panel); }
 	.progress .bar .model, .progress .legend i.model { background: var(--primary); }
 	.progress .bar .tools, .progress .legend i.tools { background: var(--text-muted); }
@@ -202,5 +203,5 @@ export const progressStyles = css`
 	.progress .stat.sub { padding-left: 28px; font-size: 0.82rem; color: var(--text-secondary); }
 	.progress .n.warn { color: var(--accent); }
 	.progress .n.ok { color: var(--success); }
-	.progress summary { cursor: pointer; padding: 5px 16px; font-size: 0.85rem; color: var(--text-secondary); }
+	.progress summary { cursor: pointer; padding: 5px 16px; min-height: 0; font-weight: 400; font-size: 0.85rem; color: var(--text-secondary); }
 `;

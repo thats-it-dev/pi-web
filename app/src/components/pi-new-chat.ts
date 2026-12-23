@@ -7,6 +7,7 @@ import { DropTarget, dragHasFiles } from "../lib/drop.ts";
 import { type Draft, getDraft, handOff, resetDraft, retypeDraft, updateDraft } from "../lib/draft.ts";
 import { abbreviateCwd, newSessionLabel } from "../lib/format.ts";
 import { hrefFor } from "../lib/route.ts";
+import { COMPACT_EVENT, getCompactMode, setCompactMode } from "../lib/settings.ts";
 import { matchModel, parseInput, slashItems } from "../lib/slash.ts";
 import { type MenuStep, chatMenu, chatMenuStyles, thinkingLevelsFor } from "../render/chat-menu.ts";
 import { approvalPicker, modelPicker, sheetStyles } from "../render/sheets.ts";
@@ -34,6 +35,7 @@ export class PiNewChat extends LitElement {
 		menuStep: { state: true },
 		busy: { state: true },
 		dragOver: { state: true },
+		compact: { state: true },
 	};
 	declare api: HubApi;
 	declare home: string;
@@ -45,6 +47,7 @@ export class PiNewChat extends LitElement {
 	declare menuStep: MenuStep;
 	declare busy: boolean;
 	declare dragOver: boolean; // a file drag is over the view: show the drop overlay
+	declare compact: boolean;
 
 	private sent = false; // the draft became a session: nothing left to keep
 	private openSheetKey: string | null = null; // what the open sheet shows, for focus handling
@@ -57,8 +60,8 @@ export class PiNewChat extends LitElement {
 		css`
 			:host { display: flex; flex-direction: column; min-height: 0; height: 100%; position: relative; }
 			.drop { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; pointer-events: none; border: 2px dashed var(--primary); border-radius: var(--radius); background: color-mix(in srgb, var(--primary), transparent 88%); font-family: var(--font-display); letter-spacing: 0.06em; color: var(--primary); }
-			.empty { flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px; }
-			.empty p { font-family: var(--font-display); letter-spacing: 0.06em; font-size: 1.5rem; color: var(--text-secondary); margin: 0; text-align: center; }
+			.welcome { flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px; }
+			.welcome p { font-family: var(--font-display); letter-spacing: 0.06em; font-size: 1.5rem; color: var(--text-secondary); margin: 0; text-align: center; }
 		`,
 	];
 
@@ -73,10 +76,16 @@ export class PiNewChat extends LitElement {
 		this.menuStep = "root";
 		this.busy = false;
 		this.dragOver = false;
+		this.compact = getCompactMode();
 	}
+
+	private onCompactChange = () => {
+		this.compact = getCompactMode();
+	};
 
 	connectedCallback(): void {
 		super.connectedCallback();
+		window.addEventListener(COMPACT_EVENT, this.onCompactChange);
 		this.listenForDrops();
 		this.api
 			.defaults()
@@ -92,6 +101,7 @@ export class PiNewChat extends LitElement {
 	}
 
 	disconnectedCallback(): void {
+		window.removeEventListener(COMPACT_EVENT, this.onCompactChange);
 		const c = this.composer;
 		if (!this.sent && c) updateDraft({ text: c.text, ...routeAttachments(c.attachments, c.canImages) }); // kept for when the user comes back
 		this.stopListeningForDrops();
@@ -291,7 +301,7 @@ export class PiNewChat extends LitElement {
 		return html`
 			${this.dragOver ? html`<div class="drop" aria-hidden="true">drop to attach</div>` : nothing}
 			<pi-header .draft=${{ contextWindow: model?.contextWindow ?? 0 }} .heading=${newSessionLabel(this.type)}></pi-header>
-			<div class="empty"><p>what are we doing?</p></div>
+			<div class="welcome"><p>what are we doing?</p></div>
 			<pi-composer
 				.items=${SLASH_ITEMS}
 				.model=${model}
@@ -337,6 +347,7 @@ export class PiNewChat extends LitElement {
 				model: model ? `${model.name}${thinking ? ` · ${thinking}` : ""}` : "—",
 				approval,
 				superpowers: d.superpowers,
+				compact: this.compact,
 				recentCwds: this.recentCwds.map((c) => abbreviateCwd(c, this.homeDir)),
 			},
 			{
@@ -351,6 +362,7 @@ export class PiNewChat extends LitElement {
 					this.menuStep = "root";
 				},
 				toggleSuperpowers: () => this.edit({ superpowers: !d.superpowers }),
+				toggleCompact: () => setCompactMode(!this.compact),
 			},
 		);
 		if (step === "model") return html`${menu}${this.renderModels(() => (this.menuStep = "root"))}`;

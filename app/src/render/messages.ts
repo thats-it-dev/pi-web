@@ -36,12 +36,173 @@ function thumbs(images: ImageContent[], loader: ImageLoader | null, alt: string)
 	return images.map((i) => html`<pi-image .block=${i} .loader=${loader} .alt=${alt} .variant=${"thumb"}></pi-image>`);
 }
 
-export function renderConversation(conv: Conversation, loader: ImageLoader | null = null): TemplateResult {
+export function renderConversation(conv: Conversation, loader: ImageLoader | null = null, compact = false): TemplateResult {
 	const results: Results = new Map();
 	for (const m of conv.messages) if (m.role === "toolResult" && typeof m.toolCallId === "string") results.set(m.toolCallId, m);
+	if (compact) return renderCompactConversation(conv, results, loader);
 	// A message's ordinal counts user/assistant messages only, in order; the hub's search index counts the same way.
 	let ordinal = 0;
 	return html`${conv.messages.map((m) => renderMessage(m, results, conv.tools, loader, m.role === "user" || m.role === "assistant" ? ordinal++ : null))}${conv.partial ? renderAssistant(conv.partial, results, conv.tools, true, loader, null) : nothing}`;
+}
+
+type WorkGroup = {
+	items: TemplateResult[];
+	toolCount: number;
+	errorCount: number;
+	runningCount: number;
+	redactedCount: number;
+	thinkingCount: number;
+	singleThinking: { summary: string; body: string } | null;
+	phase: "working" | "thinking";
+};
+
+function plural(n: number, word: string): string {
+	return `${n} ${n === 1 ? word : `${word}s`}`;
+}
+
+function renderCompactConversation(conv: Conversation, results: Results, loader: ImageLoader | null): TemplateResult {
+	const out: TemplateResult[] = [];
+	let group: WorkGroup | null = null;
+	const ensureGroup = (): WorkGroup =>
+		(group ??= { items: [], toolCount: 0, errorCount: 0, runningCount: 0, redactedCount: 0, thinkingCount: 0, singleThinking: null, phase: "working" });
+
+	const flushGroup = (trailing: boolean) => {
+		if (!group) return;
+		const g = group;
+		group = null;
+		const active = g.runningCount > 0 || (trailing && conv.streaming);
+		// A single thinking block with no tool calls renders directly as a one-click disclosure (no nested <details>).
+		if (g.toolCount === 0 && g.thinkingCount === 1 && g.redactedCount === 0 && g.singleThinking) {
+			out.push(html`<details class="think ${active ? "live" : ""}">
+				<summary>${active ? html`<span class="spin" aria-hidden="true"></span><span>thinking…</span>` : g.singleThinking.summary}</summary>
+				<div class="think-body">${g.singleThinking.body}</div>
+			</details>`);
+			return;
+		}
+		if (!active && g.toolCount === 0 && g.items.length === 0 && g.redactedCount > 0) {
+			out.push(html`<div class="note">thinking (redacted)</div>`);
+			return;
+		}
+		const hasItems = g.items.length > 0;
+		const status = g.phase === "thinking" && g.runningCount === 0 ? "thinking…" : "working…";
+		const label = active
+			? g.toolCount > 0
+				? `${status} · ${plural(g.toolCount, "tool call")}`
+				: status
+			: g.toolCount > 0
+				? `worked · ${plural(g.toolCount, "tool call")}`
+				: "thinking";
+		out.push(html`<details class="work ${active ? "live" : ""} ${hasItems ? "" : "bare"}">
+			<summary>
+				${active ? html`<span class="spin" aria-hidden="true"></span>` : html`<span class="work-chev" aria-hidden="true"></span>`}
+				<span class="work-label">${label}</span>
+				${g.errorCount > 0 ? html`<span class="work-err">· ${plural(g.errorCount, "error")}</span>` : nothing}
+				${active && hasItems ? html`<span class="work-chev" aria-hidden="true"></span>` : nothing}
+			</summary>
+			${hasItems ? html`<div class="work-body">${g.items}</div>` : nothing}
+		</details>`);
+	};
+
+	const processAssistant = (m: AgentMessage, streaming: boolean, ordinal: number | null) => {
+		const blocks = Array.isArray(m.content) ? m.content : [];
+		const level = typeof m.thinkingLevel === "string" ? m.thinkingLevel : null;
+		const lastText = blocks.findLastIndex((b) => b?.type === "text");
+		let claimedOrdinal = false;
+		let visible: TemplateResult[] = [];
+		const flushVisible = () => {
+			if (!visible.length) return;
+			const items = visible;
+			visible = [];
+			const ord = !claimedOrdinal && ordinal !== null ? ordinal : nothing;
+			claimedOrdinal = true;
+			out.push(html`<div class="assistant" data-ordinal=${ord}>${items}</div>`);
+		};
+		for (let i = 0; i < blocks.length; i++) {
+			const b = blocks[i];
+			if (!b) continue;
+			if (b.type === "thinking") {
+				const t = renderThinkingParts(b, level, streaming);
+				if (!t) continue;
+				flushVisible();
+				const g = ensureGroup();
+				g.phase = "thinking";
+				if (t.kind === "thinking") {
+					g.items.push(t.tpl);
+					g.thinkingCount++;
+					g.singleThinking = g.thinkingCount === 1 ? { summary: t.summary, body: t.body } : null;
+				} else {
+					g.redactedCount++;
+				}
+				continue;
+			}
+			if (b.type === "text") {
+				const raw = String(b.text ?? "");
+				const text = i === lastText ? stripTldr(raw) : raw;
+				if (!text.trim()) continue;
+				flushGroup(false);
+				visible.push(html`<div class="md">${markdown(text, streaming ? null : b)}</div>`);
+				continue;
+			}
+			if (b.type === "toolCall") {
+				const p = renderToolParts(b, results.get(b.id), conv.tools[b.id], streaming, loader);
+				if (p.kind === "visible") {
+					flushGroup(false);
+					visible.push(p.tpl);
+				} else {
+					flushVisible();
+					const g = ensureGroup();
+					g.items.push(p.tpl);
+					g.toolCount++;
+					if (!p.done) g.runningCount++;
+					if (p.done && p.isError) g.errorCount++;
+					g.phase = "working";
+					if (p.card) {
+						flushGroup(false);
+						visible.push(p.card);
+					}
+				}
+			}
+		}
+		if (m.stopReason === "error") {
+			flushGroup(false);
+			visible.push(html`<div class="err" role="alert">${String(m.errorMessage ?? "The model returned an error.")}</div>`);
+		}
+		if (m.stopReason === "aborted") {
+			flushGroup(false);
+			visible.push(html`<div class="note">stopped</div>`);
+		}
+		if (streaming && blocks.length === 0) {
+			flushVisible();
+			ensureGroup().phase = "working";
+		}
+		if (!streaming && level === "off" && m.stopReason === "stop") {
+			visible.push(html`<div class="note">no thinking</div>`);
+		}
+		flushVisible();
+	};
+
+	let ordinal = 0;
+	let lastVisibleRole: string | null = null;
+	for (const m of conv.messages) {
+		if (m.role === "toolResult") continue;
+		if (m.role === "assistant") {
+			lastVisibleRole = "assistant";
+			processAssistant(m, false, ordinal++);
+			continue;
+		}
+		flushGroup(false);
+		const ord = m.role === "user" ? ordinal++ : null;
+		lastVisibleRole = m.role;
+		const rendered = renderMessage(m, results, conv.tools, loader, ord);
+		if (rendered !== nothing) out.push(rendered);
+	}
+	if (conv.partial) {
+		processAssistant(conv.partial, true, null);
+	} else if (!group && conv.streaming && lastVisibleRole === "user") {
+		ensureGroup().phase = "working";
+	}
+	flushGroup(true);
+	return html`${out}`;
 }
 
 function renderMessage(m: AgentMessage, results: Results, tools: Record<string, ToolRun>, loader: ImageLoader | null, ordinal: number | null) {
@@ -77,6 +238,16 @@ function renderUser(m: AgentMessage, loader: ImageLoader | null, ordinal: number
 	}${images.length ? html`<div class="imgs">${thumbs(images, loader, "attached image")}</div>` : nothing}</div>`;
 }
 
+function renderThinkingParts(b: Extract<ContentBlock, { type: "thinking" }>, level: string | null, streaming: boolean): { kind: "thinking"; summary: string; body: string; tpl: TemplateResult } | { kind: "redacted" } | null {
+	const thinking = String(b.thinking ?? "");
+	if (thinking.trim()) {
+		const words = streaming ? wordCount(thinking) : memo(b, "words", () => wordCount(thinking));
+		const summary = `thinking · ${level ? `${level} · ` : ""}${words} words`;
+		return { kind: "thinking", summary, body: thinking, tpl: html`<details class="think"><summary>${summary}</summary><div class="think-body">${thinking}</div></details>` };
+	}
+	return b.redacted ? { kind: "redacted" } : null;
+}
+
 function renderAssistant(m: AgentMessage, results: Results, tools: Record<string, ToolRun>, streaming: boolean, loader: ImageLoader | null, ordinal: number | null) {
 	const blocks = Array.isArray(m.content) ? m.content : [];
 	// The level this reply was actually sent at (a router like flash-auto picks it per prompt); pi records it on message_end.
@@ -87,12 +258,9 @@ function renderAssistant(m: AgentMessage, results: Results, tools: Record<string
 		${blocks.map((b, i) => {
 			if (!b) return nothing;
 			if (b.type === "thinking") {
-				const thinking = String(b.thinking ?? "");
-				if (thinking.trim()) {
-					const words = streaming ? wordCount(thinking) : memo(b, "words", () => wordCount(thinking));
-					return html`<details class="think"><summary>thinking · ${level ? `${level} · ` : ""}${words} words</summary><div class="think-body">${thinking}</div></details>`;
-				}
-				return b.redacted ? html`<div class="note">thinking (redacted)</div>` : nothing;
+				const t = renderThinkingParts(b, level, streaming);
+				if (!t) return nothing;
+				return t.kind === "thinking" ? t.tpl : html`<div class="note">thinking (redacted)</div>`;
 			}
 			if (b.type === "text") {
 				const raw = String(b.text ?? "");
@@ -145,18 +313,22 @@ function renderReplyPreviewCard(card: PreviewCard) {
 	});
 }
 
-function renderTool(call: ToolCall, result: AgentMessage | undefined, run: ToolRun | undefined, streaming: boolean, loader: ImageLoader | null) {
+type ToolRender =
+	| { kind: "visible"; tpl: TemplateResult }
+	| { kind: "tool"; tpl: TemplateResult; done: boolean; isError: boolean; card: TemplateResult | null };
+
+function renderToolParts(call: ToolCall, result: AgentMessage | undefined, run: ToolRun | undefined, streaming: boolean, loader: ImageLoader | null): ToolRender {
 	const done = Boolean(result) || run?.running === false;
 	const isError = result ? Boolean(result.isError) : Boolean(run?.isError);
 	const content = result?.content ?? run?.result?.content;
 	if (call.name === "show_image" && done && !isError) {
 		const details = (result?.details ?? run?.result?.details) as { image?: ImageContent } | undefined;
 		const image = imagesOf(content)[0] ?? (details?.image && details.image.type === "image" ? details.image : undefined);
-		if (image) return renderShowImage(call, image, loader);
+		if (image) return { kind: "visible", tpl: renderShowImage(call, image, loader) };
 	}
 	if (call.name === "preview" && done && !isError) {
 		const d = (result?.details ?? run?.result?.details) as { url?: string; label?: string; kind?: "dev" | "static"; stopped?: boolean } | undefined;
-		if (d && !d.stopped && typeof d.url === "string" && d.kind) return renderReplyPreviewCard({ url: d.url, label: d.label ?? "", kind: d.kind });
+		if (d && !d.stopped && typeof d.url === "string" && d.kind) return { kind: "visible", tpl: renderReplyPreviewCard({ url: d.url, label: d.label ?? "", kind: d.kind }) };
 	}
 	const args = streaming ? toolArgs(call) : memo(call, "args", () => toolArgs(call));
 	const status = !done ? "running" : isError ? "error" : "ok";
@@ -165,8 +337,8 @@ function renderTool(call: ToolCall, result: AgentMessage | undefined, run: ToolR
 	const images = imagesOf(content);
 	// A bash run that opened the emulator preview (the bridge's install hook) carries it: on a phone the card is its only way in.
 	const opened = call.name === "bash" && done ? ((result?.details ?? run?.result?.details) as { preview?: { url?: unknown; label?: unknown } } | undefined)?.preview : undefined;
-	const card = opened && typeof opened.url === "string" ? renderReplyPreviewCard({ url: opened.url, label: typeof opened.label === "string" ? opened.label : "", kind: "emulator" }) : nothing;
-	return html`<details class="tool ${status}">
+	const card = opened && typeof opened.url === "string" ? renderReplyPreviewCard({ url: opened.url, label: typeof opened.label === "string" ? opened.label : "", kind: "emulator" }) : null;
+	const tpl = html`<details class="tool ${status}">
 		<summary>
 			<span class="st" aria-label=${status}>${status === "ok" ? "✓" : status === "error" ? "✗" : html`<span class="spin"></span>`}</span>
 			<span class="name">${call.name}</span>
@@ -175,7 +347,13 @@ function renderTool(call: ToolCall, result: AgentMessage | undefined, run: ToolR
 		${args.json ? html`<pre class="args">${args.json}</pre>` : nothing}
 		${output ? html`<pre class="out">${output}</pre>` : nothing}
 		${images.length ? html`<div class="imgs thumbs">${thumbs(images, loader, `image from ${call.name}`)}</div>` : nothing}
-	</details>${card}`;
+	</details>`;
+	return { kind: "tool", tpl, done, isError, card };
+}
+
+function renderTool(call: ToolCall, result: AgentMessage | undefined, run: ToolRun | undefined, streaming: boolean, loader: ImageLoader | null) {
+	const p = renderToolParts(call, result, run, streaming, loader);
+	return p.kind === "visible" ? p.tpl : html`${p.tpl}${p.card ?? nothing}`;
 }
 
 function renderBash(m: AgentMessage) {
@@ -254,12 +432,25 @@ export const messageStyles = css`
 	.shot-tool { font-size: 0.82em; color: var(--text-muted); font-family: var(--font-mono); overflow-wrap: anywhere; }
 	.assistant { display: grid; gap: 8px; min-width: 0; }
 	${markdownStyles}
-	details > summary { cursor: pointer; list-style: none; }
+	/* Reset sharedStyles' accordion <details>/<summary> rules: chat disclosures (.tool, .think, .marker) have their own layout. */
+	details, details:last-of-type { border: 0; padding: 0; }
+	details > summary { display: block; min-height: 0; font-weight: inherit; color: inherit; cursor: pointer; list-style: none; }
 	details > summary::-webkit-details-marker { display: none; }
+	details > summary::after { content: none; }
+	details > :not(summary) { margin-top: 0; }
 	.think summary { font-size: 0.82em; color: var(--text-muted); font-style: italic; }
+	.think.live summary { display: inline-flex; align-items: center; gap: 7px; }
 	.think-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85em; color: var(--text-secondary); border-left: 2px solid var(--line); padding-left: 10px; margin-top: 4px; }
-	.tool { border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.82em; min-width: 0; }
-	.tool summary { display: flex; gap: 8px; align-items: center; padding: 5px 9px; background: var(--panel); min-width: 0; }
+	details.work { min-width: 0; }
+	details.work > summary { display: inline-flex; align-items: center; gap: 7px; font-size: 0.82em; color: var(--text-muted); font-style: italic; user-select: none; }
+	details.work > summary:hover { color: var(--text-secondary); }
+	details.work.bare > summary { cursor: default; pointer-events: none; }
+	.work-chev { display: inline-block; width: 6px; height: 6px; flex: none; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s ease-out; margin-right: 1px; }
+	details.work[open] > summary .work-chev { transform: rotate(45deg); }
+	.work-err { color: var(--accent); font-style: normal; font-weight: 500; }
+	.work-body { display: grid; gap: 6px; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); min-width: 0; }
+	details.tool { border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.82em; min-width: 0; }
+	details.tool summary { display: flex; gap: 8px; align-items: center; justify-content: flex-start; padding: 5px 9px; background: var(--panel); min-width: 0; }
 	.tool .name { font-weight: 600; flex: none; }
 	.tool code { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; color: var(--text-secondary); }
 	.tool.ok .st { color: var(--success); font-weight: 700; }
@@ -270,7 +461,7 @@ export const messageStyles = css`
 	@keyframes spin { to { transform: rotate(360deg); } }
 	.err { color: var(--accent); font-size: 0.9em; border-left: 3px solid var(--accent); padding-left: 10px; overflow-wrap: anywhere; }
 	.note { font-size: 0.8em; color: var(--text-muted); font-style: italic; }
-	.marker { border-top: 1px dashed var(--line); padding-top: 6px; }
+	details.marker { border-top: 1px dashed var(--line); padding-top: 6px; }
 	.marker summary, .custom { font-size: 0.8em; color: var(--text-muted); }
 	/* An extension's text (bg_bash output, say) can carry runs with no break opportunity; they wrap rather than widen the column. */
 	.custom { overflow-wrap: anywhere; min-width: 0; }

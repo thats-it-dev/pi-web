@@ -14,6 +14,7 @@ export interface ChatMenuView {
 	model: string; // "name · thinking"
 	approval: ApprovalMode | null;
 	superpowers: boolean; // the superpowers skills run on their own (on) or only by /skill:<name> (off)
+	compact: boolean; // collapse tool calls and thinking behind a compact status line
 	recentCwds: string[];
 }
 
@@ -22,9 +23,10 @@ export interface ChatMenuHandlers {
 	attach(kind: "image" | "file"): void;
 	pickCwd(path: string): void;
 	toggleSuperpowers(): void;
+	toggleCompact(): void;
 }
 
-export type MenuRowKey = "attach" | "file" | "folder" | "model" | "approvals" | "superpowers";
+export type MenuRowKey = "attach" | "file" | "folder" | "model" | "approvals" | "superpowers" | "compact";
 
 export interface MenuRow {
 	key: MenuRowKey;
@@ -56,11 +58,12 @@ export function menuRows(v: ChatMenuView): MenuRow[] {
 		{ key: "model", label: "model", value: v.model, disabled: false },
 		{ key: "approvals", label: "approvals", value: v.approval ?? "—", disabled: false },
 		{ key: "superpowers", label: "superpowers", value: v.superpowers ? "on" : "off", disabled: false, toggle: true, hint: v.superpowers ? "pi uses the skills on its own" : "only when you type /skill:<name>" },
+		{ key: "compact", label: "compact mode", value: v.compact ? "on" : "off", disabled: false, toggle: true, hint: v.compact ? "tool calls collapsed behind status" : "show every tool call inline" },
 	);
 	return rows;
 }
 
-// Lucide icons (ISC): image-plus, paperclip, folder, cpu, shield-check and zap.
+// Lucide icons (ISC): image-plus, paperclip, folder, cpu, shield-check, zap and chevrons-down-up.
 const icon = (body: SVGTemplateResult) =>
 	html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const ICONS: Record<MenuRowKey, TemplateResult> = {
@@ -70,6 +73,7 @@ const ICONS: Record<MenuRowKey, TemplateResult> = {
 	model: icon(svg`<rect width="16" height="16" x="4" y="4" rx="2" /><rect width="6" height="6" x="9" y="9" rx="1" /><path d="M15 2v2" /><path d="M15 20v2" /><path d="M2 15h2" /><path d="M2 9h2" /><path d="M20 15h2" /><path d="M20 9h2" /><path d="M9 2v2" /><path d="M9 20v2" />`),
 	approvals: icon(svg`<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" />`),
 	superpowers: icon(svg`<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />`),
+	compact: icon(svg`<path d="m7 20 5-5 5 5" /><path d="m7 4 5 5 5-5" />`),
 };
 
 const STEP_TITLES: Record<Exclude<MenuStep, "root">, string> = { folder: "folder", model: "model", approvals: "approvals" };
@@ -87,7 +91,8 @@ export function chatMenu(v: ChatMenuView, on: ChatMenuHandlers): TemplateResult 
 			if (r.disabled) return html`<div class="mrow off" aria-disabled="true">${body}</div>`;
 			if (r.toggle) {
 				const checked = r.value === "on";
-				return html`<button class="mrow" role="switch" aria-checked=${checked ? "true" : "false"} @click=${() => on.toggleSuperpowers()}>
+				const onToggle = () => (r.key === "compact" ? on.toggleCompact() : on.toggleSuperpowers());
+				return html`<button class="mrow" role="switch" aria-checked=${checked ? "true" : "false"} @click=${onToggle}>
 					<span class="ic">${ICONS[r.key]}</span>
 					<span class="lbl">${r.label}${r.hint ? html`<small>${r.hint}</small>` : nothing}</span>
 					<span class="sw ${checked ? "on" : ""}" aria-hidden="true"><i></i></span>

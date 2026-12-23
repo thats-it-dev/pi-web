@@ -6,6 +6,7 @@ import type { Conversation } from "../../../shared/src/protocol.ts";
 import type { HubApi } from "../lib/api.ts";
 import { childThreadPolls } from "../lib/child-poll.ts";
 import { hrefFor } from "../lib/route.ts";
+import { COMPACT_EVENT, getCompactMode } from "../lib/settings.ts";
 import { GLYPH } from "../render/progress.ts";
 import "./pi-messages.ts";
 
@@ -24,6 +25,7 @@ export class PiChildThread extends LitElement {
 		child: { state: true },
 		conv: { state: true },
 		error: { state: true },
+		compact: { state: true },
 	};
 	declare api: Pick<HubApi, "childHistory"> | null;
 	declare sessionId: string;
@@ -33,6 +35,7 @@ export class PiChildThread extends LitElement {
 	declare child: SubagentChild | null;
 	declare conv: Conversation | null;
 	declare error: string | null;
+	declare compact: boolean;
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private seq = 0;
 	private busy = false;
@@ -65,7 +68,12 @@ export class PiChildThread extends LitElement {
 		this.child = null;
 		this.conv = null;
 		this.error = null;
+		this.compact = getCompactMode();
 	}
+
+	private onCompactChange = () => {
+		this.compact = getCompactMode();
+	};
 
 	willUpdate(changed: PropertyValues<this>): void {
 		if (changed.has("sessionId") || changed.has("childKey") || changed.has("api")) {
@@ -80,11 +88,13 @@ export class PiChildThread extends LitElement {
 
 	connectedCallback(): void {
 		super.connectedCallback();
+		window.addEventListener(COMPACT_EVENT, this.onCompactChange);
 		// A reconnect (not the first connect, which willUpdate covers) resumes.
 		if (this.hasUpdated) void this.fetch();
 	}
 
 	disconnectedCallback(): void {
+		window.removeEventListener(COMPACT_EVENT, this.onCompactChange);
 		this.stopPoll();
 		this.busy = false;
 		this.seq++; // a response in flight is dropped
@@ -142,7 +152,7 @@ export class PiChildThread extends LitElement {
 				<span slot="actions" class="tag">read-only</span>
 			</tk-header>
 			<div class="scroll">
-				${this.error ? html`<div class="msg" role="status">${this.error}</div>` : this.conv ? html`<pi-messages .conv=${this.conv}></pi-messages>` : html`<div class="msg">Loading…</div>`}
+				${this.error ? html`<div class="msg" role="status">${this.error}</div>` : this.conv ? html`<pi-messages .conv=${this.conv} .compact=${this.compact}></pi-messages>` : html`<div class="msg">Loading…</div>`}
 			</div>
 			<div class="bar">viewing a subagent · <button @click=${this.back}>back to parent</button></div>
 		`;
