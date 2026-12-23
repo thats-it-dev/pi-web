@@ -5,28 +5,12 @@ description: Use when implementing any feature or bugfix, before writing impleme
 
 # Test-Driven Development (TDD)
 
-## Overview
-
-Write the test first. Watch it fail. Write minimal code to pass.
-
-**Core principle:** If you didn't watch the test fail, you don't know if it tests the right thing.
-
-**Violating the letter of the rules is violating the spirit of the rules.**
+Write the test first. Watch it fail. Write minimal code to pass. If you didn't watch the test fail, you don't know it tests the right thing.
 
 ## When to Use
 
-**Always:**
-- New features
-- Bug fixes
-- Refactoring
-- Behavior changes
-
-**Exceptions (ask your human partner):**
-- Throwaway prototypes
-- Generated code
-- Configuration files
-
-Thinking "skip TDD just this once"? Stop. That's rationalization.
+**Always:** new features, bug fixes, refactoring, behavior changes.  
+**Exceptions (ask Michael first):** throwaway prototypes, generated code, config files.
 
 ## The Iron Law
 
@@ -38,13 +22,12 @@ Wrote unverified production code before the test? Revert that hunk with the `edi
 
 ## Red-Green-Refactor
 
-Cycle: **RED** (write one failing test) → **Verify RED** (run it, confirm it fails for the missing behavior) → **GREEN** (minimal code to pass) → **Verify GREEN** (run the full suite) → **REFACTOR** (clean up while staying green) → repeat.
+Cycle: **RED** (one failing test) → **Verify RED** (run it, confirm expected failure) → **GREEN** (minimal code) → **Verify GREEN** (run full suite) → **REFACTOR** (clean up while green) → repeat.
 
-### RED - Write Failing Test
+### 1. RED — Write One Failing Test
 
-Write one minimal test showing what should happen.
+Test one real behavior with a clear name (no mocks unless unavoidable):
 
-<Good>
 ```typescript
 test('retries failed operations 3 times', async () => {
   let attempts = 0;
@@ -60,50 +43,15 @@ test('retries failed operations 3 times', async () => {
   expect(attempts).toBe(3);
 });
 ```
-Clear name, tests real behavior, one thing
-</Good>
 
-<Bad>
-```typescript
-test('retry works', async () => {
-  const mock = jest.fn()
-    .mockRejectedValueOnce(new Error())
-    .mockRejectedValueOnce(new Error())
-    .mockResolvedValueOnce('success');
-  await retryOperation(mock);
-  expect(mock).toHaveBeenCalledTimes(3);
-});
-```
-Vague name, tests mock not code
-</Bad>
+### 2. Verify RED — Watch It Fail
 
-**Requirements:**
-- One behavior
-- Clear name
-- Real code (no mocks unless unavoidable)
+Run the targeted test (`npm test path/to/test.test.ts`) and confirm it **fails** because the feature is missing (not syntax/import errors, and not already passing).
 
-### Verify RED - Watch It Fail
+### 3. GREEN — Minimal Code
 
-**MANDATORY. Never skip.**
+Write only the simplest code that makes the test pass (no extra options, no speculative abstractions, no unrelated refactoring):
 
-```bash
-npm test path/to/test.test.ts
-```
-
-Confirm:
-- Test fails (not errors)
-- Failure message is expected
-- Fails because feature missing (not typos)
-
-**Test passes?** You're testing existing behavior. Fix test.
-
-**Test errors?** Fix error, re-run until it fails correctly.
-
-### GREEN - Minimal Code
-
-Write simplest code to pass the test.
-
-<Good>
 ```typescript
 async function retryOperation<T>(fn: () => Promise<T>): Promise<T> {
   for (let i = 0; i < 3; i++) {
@@ -116,167 +64,35 @@ async function retryOperation<T>(fn: () => Promise<T>): Promise<T> {
   throw new Error('unreachable');
 }
 ```
-Just enough to pass
-</Good>
 
-<Bad>
-```typescript
-async function retryOperation<T>(
-  fn: () => Promise<T>,
-  options?: {
-    maxRetries?: number;
-    backoff?: 'linear' | 'exponential';
-    onRetry?: (attempt: number) => void;
-  }
-): Promise<T> {
-  // YAGNI
-}
-```
-Over-engineered
-</Bad>
+### 4. Verify GREEN — Run the Full Suite
 
-Don't add features, refactor other code, or "improve" beyond the test.
+Run the targeted test, then run the **project's full test command** (`npm test`, `npm run verify`, etc.) even if your task named only one test file. A green single file is not a green suite. Any failure that scrolls past — including one you didn't cause — goes in your report by name.
 
-### Verify GREEN - Watch It Pass
+- New test fails? Fix the code, not the test.
+- Existing tests fail? Fix now.
+- Output must be pristine (no unexpected errors/warnings).
 
-**MANDATORY.**
+### 5. REFACTOR — Clean Up While Green
 
-```bash
-npm test path/to/test.test.ts
-```
-
-Confirm:
-- Test passes
-- Other tests still pass
-- Output pristine (no errors, warnings)
-
-**Test fails?** Fix code, not test.
-
-**Other tests fail?** Fix now.
-
-**"Other tests" means the project's suite, not just your file.** A
-green run of the test you wrote is not a green suite. Before you call
-the change done, run the project's test command (bare `pytest`,
-`npm test`, `cargo test` — whatever the repo uses) even when your task
-named only one test file. A scope statement in your task bounds the
-deliverable, not your verification. Any failure that run shows —
-including one you didn't cause — goes in your report by name; a red
-test you watched scroll past and didn't mention is a report falsified
-by omission.
-
-### REFACTOR - Clean Up
-
-After green only:
-- Remove duplication
-- Improve names
-- Extract helpers
-
-Keep tests green. Don't add behavior.
-
-### Repeat
-
-Next failing test for next feature.
+Only after green: remove duplication, improve names, extract helpers, re-run tests. Do not add new behavior without a new failing test.
 
 ## Good Tests
 
-| Quality | Good | Bad |
-|---------|------|-----|
-| **Minimal** | One thing. "and" in name? Split it. | `test('validates email and domain and whitespace')` |
-| **Clear** | Name describes behavior | `test('test1')` |
-| **Shows intent** | Demonstrates desired API | Obscures what code should do |
+Read [writing-good-tests.md](writing-good-tests.md) when writing or changing any test:
+- One behavior per test ("and" in the name → split it).
+- Name the production change that would make the test fail before writing it.
+- Assert on real behavior, never mock call mechanics.
+- Keep test-only helpers out of production classes.
+- Hard to test or huge setup? Simplify the interface / use dependency injection.
 
-When writing or changing any test, read [writing-good-tests.md](writing-good-tests.md) for the rules that keep tests honest:
-- Name the production change that would make the test fail — before writing it
-- Assert on real behavior, never on mock behavior
-- Keep test-only code in test utilities, out of production classes
-- Understand a dependency's side effects before mocking it
+## Bug Fixes
 
-## Common Rationalizations
+Bug found? Write a failing test reproducing it first, watch it fail, then fix and verify green. Never fix a bug without a regression test.
 
-| Excuse | Reality |
-|--------|---------|
-| "Too simple to test" | Simple code breaks. Test takes 30 seconds. |
-| "I'll test after" | Tests written after pass immediately — which proves nothing. They may test the wrong thing, test the implementation instead of the behavior, or miss the edge case you forgot. You never watched it fail, so you never proved it can catch the bug. Test-first forces that failure. |
-| "Tests after achieve same goals (spirit not ritual)" | Tests-after answer "what does this do?"; tests-first answer "what should this do?" Tests written after are biased by the code you already wrote — you verify the cases you remembered, not the ones you'd have discovered. Coverage without proof the tests work. |
-| "Already manually tested" | Manual testing is ad-hoc and cannot re-run on future changes. Automated tests prove edge cases every time. |
-| "Rewriting X minutes of code is wasteful" | Sunk-cost fallacy: keeping unverified code you bolted tests onto hides bugs. Revert the hunk via `edit` and drive it from a failing test. |
-| "Need to explore first" | Fine. Keep spikes throwaway, then implement cleanly with TDD. |
-| "Test hard = design unclear" | Listen to the test. Hard to test = hard to use. |
-| "TDD will slow me down" | TDD catches bugs before commit and lets you refactor without fear. |
-| "Existing code has no tests" | You're improving it. Add tests for the behavior you touch. |
+## Avoid Rationalizations
 
-## Example: Bug Fix
-
-**Bug:** Empty email accepted
-
-**RED**
-```typescript
-test('rejects empty email', async () => {
-  const result = await submitForm({ email: '' });
-  expect(result.error).toBe('Email required');
-});
-```
-
-**Verify RED**
-```bash
-$ npm test
-FAIL: expected 'Email required', got undefined
-```
-
-**GREEN**
-```typescript
-function submitForm(data: FormData) {
-  if (!data.email?.trim()) {
-    return { error: 'Email required' };
-  }
-  // ...
-}
-```
-
-**Verify GREEN**
-```bash
-$ npm test
-PASS
-```
-
-**REFACTOR**
-Extract validation for multiple fields if needed.
-
-## Verification Checklist
-
-Before marking work complete:
-
-- [ ] Every new function/method has a test
-- [ ] Watched each test fail before implementing
-- [ ] Each test failed for expected reason (feature missing, not typo)
-- [ ] Wrote minimal code to pass each test
-- [ ] All tests pass
-- [ ] Output pristine (no errors, warnings)
-- [ ] Tests use real code (mocks only if unavoidable)
-- [ ] Edge cases and errors covered
-
-Can't check all boxes? You skipped TDD. Start over.
-
-## When Stuck
-
-| Problem | Solution |
-|---------|----------|
-| Don't know how to test | Write wished-for API. Write assertion first. Ask your human partner. |
-| Test too complicated | Design too complicated. Simplify interface. |
-| Must mock everything | Code too coupled. Use dependency injection. |
-| Test setup huge | Extract helpers. Still complex? Simplify design. |
-
-## Debugging Integration
-
-Bug found? Write failing test reproducing it. Follow TDD cycle. Test proves fix and prevents regression.
-
-Never fix bugs without a test.
-
-## Final Rule
-
-```
-Production code → test exists and failed first
-Otherwise → not TDD
-```
-
-No exceptions without your human partner's permission.
+- **"Too simple / I'll test after":** Tests written after pass immediately and prove nothing — they mirror what you coded rather than what should happen.
+- **"Already manually tested":** Manual checks don't catch regressions.
+- **"Need to explore first":** Keep spikes throwaway, then implement cleanly with TDD.
+- **"Existing code has no tests":** Add tests for the behavior you touch.

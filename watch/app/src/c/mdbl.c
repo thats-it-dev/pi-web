@@ -4,7 +4,7 @@ int main(void) {
   Window *w = window_create();
   window_stack_push(w, true);
 
-  // pebble-ui's machine sizes (see the using-pebble-ui skill): the default
+  // pebble-ui's machine sizes (see the thatsit-pebble skill): the default
   // 32 kB machine aborts with "memory full". They mirror
   // src/embeddedjs/manifest.json (config.creation). The stack is 1 kB over
   // pebble-ui's 5120: popping back to Home builds its menu inside the slide

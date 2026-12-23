@@ -1203,8 +1203,10 @@ test("skillRead: a read of the thatsit-app SKILL.md on the branch, by any spelli
 	assert.equal(skillRead([read("/home/m/.pi/agent/skills/thatsit-app/README.md")], home), false);
 	assert.equal(skillRead([read("~/.pi/agent/skills/thatsit-app/SKILL.md")], home), true);
 	assert.equal(skillRead([read("/home/m/.pi/agent/skills/thatsit-app/SKILL.md")], home), true);
-	// The skill's real location is a symlink into pi-web; a read through it counts too.
+	// The skill's real location is a symlink into pi-web; a read through it counts too, as does thatsit-kit/SKILL.md.
 	assert.equal(skillRead([read("/home/m/workspace/pi-web/skills/thatsit-app/SKILL.md")], home), true);
+	assert.equal(skillRead([read("~/.pi/agent/skills/thatsit-kit/SKILL.md")], home), true);
+	assert.equal(skillRead([read("/home/m/workspace/pi-web/skills/thatsit-kit/SKILL.md")], home), true);
 });
 
 test("appBrief carries AGENTS.md and the style rules, either alone, and nothing when there is nothing to carry", () => {
