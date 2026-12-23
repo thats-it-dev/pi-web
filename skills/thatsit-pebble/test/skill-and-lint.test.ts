@@ -69,6 +69,7 @@ describe("pebble-lint", () => {
 					include: ["$(MODDABLE)/examples/manifest_mod.json", "../../pebble-ui/manifest.json"],
 					modules: {
 						"pebble-ui/Menu": "./pebble-ui/modules/Menu",
+						"pebble-ui/dialogs": "../../pebble-ui/dialogs",
 					},
 				}),
 			},
@@ -76,7 +77,7 @@ describe("pebble-lint", () => {
 		const rules = new Set(bad.map((f) => f.rule));
 		assert.ok(rules.has("manifest-includes-all-pebble-ui"));
 		assert.ok(rules.has("manifest-missing-creation"));
-		assert.ok(rules.has("manifest-bad-relative-path"));
+		assert.equal(bad.filter((f) => f.rule === "manifest-bad-relative-path").length, 2);
 
 		const missingDeps = lintPebbleFiles([
 			{
