@@ -49,11 +49,9 @@ You MUST complete each phase before proceeding to the next.
 
 **BEFORE attempting ANY fix:**
 
-1. **Read Error Messages Carefully**
-   - Don't skip past errors or warnings
-   - They often contain the exact solution
-   - Read stack traces completely
-   - Note line numbers, file paths, error codes
+1. **Inspect Real State & Error Messages First**
+   - When data, progress, settings, or synced records are missing/wrong, inspect the actual state before reading code (ask for a screenshot or diagnostics export, or read the ATProto record directly). Never claim data is safe or recoverable from code alone.
+   - Read error messages and stack traces completely — note line numbers, file paths, and error codes.
 
 2. **Reproduce Consistently**
    - Can you trigger it reliably?
