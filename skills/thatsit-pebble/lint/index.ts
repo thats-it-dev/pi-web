@@ -283,6 +283,16 @@ function lintManifest(file: PebbleLintFile): { findings: PebbleLintFinding[]; ma
 					message: `Manifest path "${val}" for "${key}" is not relative to src/embeddedjs/.`,
 					fix: 'Paths in src/embeddedjs/manifest.json are relative to src/embeddedjs/ (e.g. "../../pebble-ui/modules/Menu").',
 				});
+			} else if (/pebble-ui\/(?!modules\/)/.test(val)) {
+				const idx = content.indexOf(val);
+				findings.push({
+					file: path,
+					line: lineOf(content, Math.max(0, idx)),
+					rule: "manifest-bad-relative-path",
+					severity: "error",
+					message: `Manifest path "${val}" for "${key}" is missing the "/modules/" segment.`,
+					fix: `Map "${key}" to "../../pebble-ui/modules/${key.slice("pebble-ui/".length)}".`,
+				});
 			}
 		}
 	}

@@ -255,8 +255,14 @@ Note: \`pebble-ui/ActionMenu\`, \`pebble-ui/lists\`, \`pebble-ui/dialogs\`, \`pe
 Return only one fenced \`\`\`js code block for \`src/embeddedjs/windows/home.js\`.`,
 		requiredPatterns: [
 			{ label: "lazy push ActionMenu by module name", re: /\.push\s*\(\s*["']pebble-ui\/ActionMenu["']/ },
-			{ label: "lazy importNow CheckboxList", re: /importNow\s*\(\s*["']pebble-ui\/lists["']\s*\)\s*\.\s*CheckboxList/ },
-			{ label: "lazy importNow MessageDialog", re: /importNow\s*\(\s*["']pebble-ui\/dialogs["']\s*\)\s*\.\s*MessageDialog/ },
+			{
+				label: "lazy importNow CheckboxList",
+				re: /(?:importNow\s*\(\s*["']pebble-ui\/lists["']\s*\)\s*\.\s*CheckboxList|\{[^}]*\bCheckboxList\b[^}]*\}\s*=\s*importNow\s*\(\s*["']pebble-ui\/lists["']\s*\))/,
+			},
+			{
+				label: "lazy importNow MessageDialog",
+				re: /(?:importNow\s*\(\s*["']pebble-ui\/dialogs["']\s*\)\s*\.\s*MessageDialog|\{[^}]*\bMessageDialog\b[^}]*\}\s*=\s*importNow\s*\(\s*["']pebble-ui\/dialogs["']\s*\))/,
+			},
 		],
 		forbiddenPatterns: [
 			{ label: "no static import of ActionMenu", re: /^import\s+.*from\s+["']pebble-ui\/ActionMenu["']/m },

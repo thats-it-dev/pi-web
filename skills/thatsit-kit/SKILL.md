@@ -39,7 +39,7 @@ import { sharedStyles, toast, getTheme, setTheme, watchTheme, SETTINGS_ICON } fr
 | Single-subject block / key-values | `.card` and `<dl class="kv"><dt>Key</dt><dd>Val</dd></dl>` | Re-declaring `.card` or `.kv` CSS |
 | Empty state (no items yet) | `<div class="empty">${FOLDER_ICON}<strong>No X yet</strong><span>…</span><button class="btn">Add</button></div>` | Reusing `.empty` for captions, spacers, or loading text |
 | Off-tailnet gateway error | `<tk-tailnet-only @retry=${…}>` | Hand-built offline error card |
-| Numbers, trends, charts | `<tk-stats>`/`<tk-stat>`, `<tk-sparkline>`, `<tk-timeseries>`, `<tk-bars>`, `<tk-heatmap>` (`.data = rows`; `x`/`y`/`label`/`value` are row field names) | Hand-built chart SVG/canvas, d3, custom chart colors |
+| Numbers, trends, charts | `<tk-stats><tk-stat wide label="…" value="…" unit="…"></tk-stat>…</tk-stats>`, `<tk-sparkline>`, `<tk-timeseries>`, `<tk-bars>`, `<tk-heatmap>` (`.data = rows`; `x`/`y`/`label`/`value` are row field names) | Custom `.stat-grid` wrapper around `<tk-stat>`, hand-built chart SVG/canvas, d3, custom chart colors |
 | Icons & icon buttons | `SETTINGS_ICON`, `TRASH_ICON`, `PENCIL_ICON`, `PLUS_ICON`, `X_ICON`, `INFO_ICON`, `WARNING_ICON`, `REFRESH_ICON`, `ICONS[name]` in `.icon-btn` | Pasted `<svg>`/`<path d=...>`, unicode `☰`/`←`/`✕`, custom `.x` |
 
 ## 3. Reserved `sharedStyles` Classes (Never Re-declare or Collide)
@@ -121,3 +121,4 @@ html`
 - **Wrong**: `<p class="done">goal reached</p>` or `<dialog open>` → **Right**: `@tk-goal-reached=${() => toast("Daily goal reached")}` + `<tk-toasts>`, `<tk-sheet>` / `<tk-confirm danger>`.
 - **Wrong**: `.dot.root { background: var(--primary); color: var(--bg); }` or `color: #000` → **Right**: `.note-root { background: var(--text-primary); color: var(--bg); }`.
 - **Wrong**: `select { font-size: 13px; }`, `color: var(--text);`, `aside-badge="•"` → **Right**: keep 16px `<select>`, `var(--text-primary)`, omit empty/bullet `aside-badge`.
+- **Wrong**: `<div class="stat-grid"><tk-stat class="stat-wide">…</tk-stat></div>` → **Right**: wrap `<tk-stat>` tiles in `<tk-stats>` and use the `wide` attribute (`<tk-stat wide …>`).
