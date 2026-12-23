@@ -4,7 +4,7 @@
 	"type": "module",
 	"description": "pi extension: mirrors a terminal pi session to the pi-web hub",
 	"keywords": ["pi-package"],
-	"pi": { "extensions": ["./index.ts"], "skills": ["./skills"] },
+	"pi": { "extensions": ["./index.ts"] },
 	"scripts": {
 		"test": "node --test --test-concurrency=1 test/*.test.ts && bash emulator/run-tests.sh",
 		"typecheck": "tsc -p tsconfig.json"

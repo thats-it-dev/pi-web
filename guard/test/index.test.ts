@@ -991,7 +991,7 @@ test("a UI edit in an app gets the kit patterns it touches on its result, each o
 	};
 	const first = edit("e1", join(dir, "src", "ui", "settings-dialog.ts"), 'html`<dialog open><div class="form"><label for="g">Goal</label><input id="g"></div></dialog>`');
 	assert.ok(first, "the first UI edit carries the patterns");
-	assert.match(first!, /- This edit builds a `<dialog>` by hand/);
+	assert.match(first!, /- Hand-built <dialog> element/);
 	assert.match(first!, /## Overlays: Settings dialog\n[^\n]*\n```html\n<tk-sheet heading="Settings"/);
 	assert.match(first!, /## Forms\n```html\n<div class="form">/);
 	assert.doesNotMatch(first!, /## Forms: Pattern CSS/);
@@ -999,7 +999,7 @@ test("a UI edit in an app gets the kit patterns it touches on its result, each o
 	// The same patterns again: nothing; a new one: only it. A departure is always said.
 	assert.equal(edit("e2", join(dir, "src", "ui", "settings-dialog.ts"), 'html`<div class="form"><label>x</label><select></select></div>`'), undefined);
 	const icons = edit("e3", join(dir, "src", "ui", "icons.ts"), 'export const EYE = svg`<path d="M2 12s3-7 10-7"/>`');
-	assert.match(icons!, /- Pasted SVG/);
+	assert.match(icons!, /- Pasted raw SVG/);
 	assert.match(icons!, /## Icons\n/);
 	assert.doesNotMatch(icons!, /## Forms/);
 	// Logic with no UI in it: nothing. A write of a new UI file counts like an edit.
@@ -1035,10 +1035,10 @@ test("scopeReview: commits made on main are reviewed against origin/main, not ag
 	git("commit", "-qam", "on main");
 	assert.equal(codeChanged(dir), true);
 	const input: Record<string, unknown> = { agent: "reviewer", cwd: dir, task: "Review the change" };
-	const r = scopeReview(input, [msg("user", { content: "drop the submodule" })], home, home) as { dir: string };
+	const r = scopeReview(input, [msg("user", { content: "drop the submodule" })], home, home) as { dir: string; snap: string };
 	assert.equal(r.dir, dir, "a review, not reviewNothing");
 	assert.match(String(input.task), /src\/a\.ts \(\+1 -1\)/);
-	assert.match(readFileSync("/tmp/site-review.diff", "utf8"), /\+export const a = 2;/);
+	assert.match(readFileSync(`/tmp/site-${r.snap.slice(0, 8)}-review.diff`, "utf8"), /\+export const a = 2;/);
 	git("push", "-q", "origin", "main");
 	assert.deepEqual(scopeReview({ agent: "reviewer", cwd: dir, task: "Review the change" }, [msg("user", { content: "drop the submodule" })], home, home), { block: true, reason: REASONS.reviewNothing }, "once pushed, nothing differs from origin/main");
 });

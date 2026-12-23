@@ -11,7 +11,10 @@ export type AtprotoLintRule =
 	| "no-swap-cas"
 	| "adopt-skips-update"
 	| "float-in-record"
-	| "slug-only-identity";
+	| "slug-only-identity"
+	| "lexicon-float-type"
+	| "lexicon-array-maxgraphemes"
+	| "lexicon-apex-nsid";
 
 export interface AtprotoLintFinding {
 	file: string;
@@ -200,6 +203,52 @@ function lintSingle(file: AtprotoLintFile): AtprotoLintFinding[] {
 				"Floating-point conversion in ATProto record module (DAG-CBOR rejects floats).",
 				"Store fixed-point integers with Math.round(...) instead of parseFloat/toFixed.",
 			);
+		}
+	}
+
+	// 12. Lexicon schema pitfalls (apex NSID, invalid number/float type, or maxGraphemes on array)
+	if (/lexicon/i.test(path) || /["']?lexicon["']?\s*:\s*1\b/.test(clean)) {
+		for (const m of clean.matchAll(/["']?id["']?\s*:\s*["'](app\.thatsit\.[a-zA-Z0-9-]+)["']/g)) {
+			push(
+				"lexicon-apex-nsid",
+				"error",
+				m.index ?? 0,
+				`Lexicon NSID "${m[1]}" uses the apex authority thatsit.app instead of a subdomain.`,
+				"Always use a subdomain of thatsit.app: app.thatsit.<subdomain>.<name> (DNS _lexicon.<subdomain>.thatsit.app).",
+			);
+		}
+		for (const m of clean.matchAll(/["']?type["']?\s*:\s*["'](?:number|float)["']/g)) {
+			push(
+				"lexicon-float-type",
+				"error",
+				m.index ?? 0,
+				'ATProto Lexicon has no "number" or "float" type (DAG-CBOR is integer-only).',
+				'Use type: "integer" with fixed-point scaling (e.g., tenths or ms*16).',
+			);
+		}
+		for (const m of clean.matchAll(/["']?type["']?\s*:\s*["']array["']/g)) {
+			const start = m.index ?? 0;
+			let depth = 0;
+			let topLevel = "";
+			for (let i = start; i < clean.length; i++) {
+				const ch = clean[i];
+				if (ch === "{") depth++;
+				else if (ch === "}") {
+					if (depth === 0) break;
+					depth--;
+				} else if (depth === 0) {
+					topLevel += ch;
+				}
+			}
+			if (/["']?maxGraphemes["']?\s*:/.test(topLevel)) {
+				push(
+					"lexicon-array-maxgraphemes",
+					"error",
+					start,
+					"maxGraphemes on a Lexicon array is silently ignored, leaving the array unbounded.",
+					"Use maxLength to bound arrays (maxGraphemes only applies to strings).",
+				);
+			}
 		}
 	}
 

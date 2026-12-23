@@ -1,6 +1,6 @@
 ---
 name: thatsit-atproto
-description: Use when building, editing, debugging, or reviewing ATProto OAuth, lexicons, PDS sync, progress upload, offline outbox, or shared-entity/layout identity in any thatsit.app app or repo using @atproto/*.
+description: Use when building, editing, debugging, or reviewing ATProto OAuth, app-password sessions, lexicons, PDS sync, progress upload, offline outbox, or shared-entity/layout identity in any thatsit.app web app, Pebble PKJS companion, or repo touching ATProto.
 ---
 
 # ATProto Local-First Sync & Identity Rules
@@ -16,15 +16,21 @@ Local storage (IndexedDB) is always authoritative while the user interacts; ATPr
 - **Callback cleanup**: handle both `?code=&state=` AND `?error=&state=`, and always strip ALL OAuth callback params (`code`, `state`, `iss`, `error`, `error_description`) via `history.replaceState` in `finally`.
 - **DID-scoped sync state**: partition `outbox`, `rkeys`, `cids`, and `seen` by `did` (or clear sync metadata on sign-out / account switch). Never let Account A's outbox upload into Account B's PDS.
 
-## 2. Wire, Lexicons & Pagination
+## 2. Lexicon Discovery, Authoring & Publishing
 
-- **No floats ever** (DAG-CBOR rejects floats): coerce all numbers with `Math.round(...)` (fixed-point integers, epoch seconds/ms).
-- **Custom namespaces**: always pass `validate: false` on EVERY `com.atproto.repo.putRecord`, `createRecord`, and `applyWrites` call (Bluesky PDSes reject unknown custom NSIDs without it). Validate shapes in unit tests with `@atproto/lexicon`.
-- **Singleton vs Collection**: use `rkey: "self"` with `getRecord` for singletons (`settings`), `TID.nextStr()` for events (`session`).
-- **Full cursor pagination**: loop `com.atproto.repo.listRecords` (`repo: did, collection, limit: 100`) **until `!cursor`** — never hard-stop at 10 pages. Always keep `{ uri, rkey, cid, value }` (`cid` is needed for CAS!).
-- **Atomic writes & 429 retry**: use `com.atproto.repo.applyWrites` with `validate: false` and ops `{ $type: "com.atproto.repo.applyWrites#create" | "#update" | "#delete", collection, rkey, value }` for multi-record flushes/deletes; honor `429 Retry-After` with bounded backoff.
+- **Check existing lexicons first (reuse > ref > invent):**
+  - Search **`lexicon.garden`** (firehose-indexed schemas), **`lexicon.community`** (`community.lexicon.*` shared standards), official `app.bsky.*` / `com.atproto.*`, and inspect live repos & record validation on **`pdsls.dev`**.
+  - Verify candidates locally with **`goat`** (`goat lex resolve <nsid>` checks DNS `_lexicon.<authority>` → `com.atproto.lexicon.schema`; `goat lex ls <nsid>` lists sibling NSIDs; `goat lex pull <nsid>` fetches JSON; `goat lex validate <at-uri|file.json>` validates real records).
+  - **Fit check:** confirm DNS authority resolves, live records exist on `pdsls.dev`, and `key` (`tid` / `literal:self`), bounds, and `required` fields match (including offline writability without faking required fields). Reuse as-is for interoperability; `"type": "ref"` shared sub-types (`<nsid>#<def>`) if only sub-shapes match; create a custom `app.thatsit.<app>.*` NSID when domain semantics or merge rules diverge (never shoehorn unrelated data into another app's NSID).
+- **Author custom lexicons (always a subdomain of `thatsit.app`, i.e. `app.thatsit.<subdomain>.<name>`):**
+  - Every proposed custom NSID **must** live under a subdomain of `thatsit.app` (`app.thatsit.<subdomain>.<name>` + `app.thatsit.<subdomain>.defs`, e.g. `app.thatsit.typing.settings` → `_lexicon.typing.thatsit.app`) — **never** the apex `app.thatsit.<name>`. Keep one source of truth in `src/atproto/lexicons.ts` (one subdomain authority per app) and export to `lexicons/<reversed-authority>/<name>.json` (`lexicons/typing/thatsit/app/settings.json`), with a unit test asserting byte-equality so published files never drift.
+  - Schema rules: `lexicon: 1`, `defs.main` with `type: "record"`, `key: "literal:self"` (singleton) or `"tid"` (collection), `description` on records, **integers only** (`type: "integer"` — no `number`/`float`; DAG-CBOR rejects floats, so scale fixed-point with `Math.round(...)`), explicit `maxLength` on arrays (`maxGraphemes` is ignored on arrays!) and `maxGraphemes`/`maxLength` on strings, avoid reserved field names like `id` (use `keyId`/`itemId` — `goat lex lint` flags `id`), and prefer advisory `knownValues` over closed `enum`.
+  - **Additive evolution only once published:** never rename/delete fields, tighten bounds (`maxLength`/`minimum`), or add new fields to `required` (keep additions optional with reader fallbacks).
+  - **Validate & publish:** test every encoder via `new Lexicons().add(parseLexiconDoc(doc))` + `lex.validate(rec.$type, rec)` (assert valid records, zero undeclared fields, float rejection, array caps); run `goat lex lint` + `goat lex breaking`; set DNS TXT `_lexicon.<reversed-authority>` (NOT apex — e.g. `_lexicon.typing.thatsit.app` → `"did=did:plc:..."`); verify `goat lex check-dns` and publish with `goat lex publish`.
 
-## 3. Complete Progress Upload & Merge Protocol
+## 3. Wire, Pagination & Complete Sync Protocol
+
+- **Custom namespaces**: always pass `validate: false` on EVERY `com.atproto.repo.putRecord`, `createRecord`, and `applyWrites` call (Bluesky PDSes reject unknown custom NSIDs without it). Use `rkey: "self"` for singletons (`getRecord`), `TID.nextStr()` for events, full cursor pagination (`limit: 100` until `!cursor`), `applyWrites` for atomic multi-record flushes, and bounded `429 Retry-After` backoff.
 
 Run every sync inside a **single-flight lock** (serialize overlapping `syncNow`, `flush`, `publish`, `visibilitychange`, `online`) in this exact 4-step order:
 
@@ -98,3 +104,4 @@ export function disambiguateLabels<T extends { id: string; name: string; qualifi
 - **Wrong**: `for (let page = 0; page < 10; page++)` in `list()` → **Right**: `do { ... } while (cursor)` until exhausted.
 - **Wrong**: Mint `TID.nextStr()` inside `flush()` → **Right**: mint `rkey` when the session/event occurs so offline timestamps and retries are exact and idempotent.
 - **Wrong**: `id = "import:" + slug(fileName)` and `if (!exists(id)) save(shared)` → **Right**: content-hash ID (`import:<slug>-<hash>`), deduplicate publish by content fingerprint, upsert on pull, disambiguate duplicate names in UI.
+- **Wrong**: inventing a custom NSID without checking existing schemas, using apex `app.thatsit.<name>` (no subdomain), `type: "number"`, `maxGraphemes` on arrays, field named `id`, or putting `_lexicon` TXT at the apex domain → **Right**: search `lexicon.garden` / `lexicon.community` / `pdsls.dev` + `goat lex resolve` first; always use a `thatsit.app` subdomain (`app.thatsit.<subdomain>.<name>`), `type: "integer"`, `maxLength` on arrays, `goat lex lint` + `goat lex breaking`, and `_lexicon.<subdomain>.thatsit.app`.

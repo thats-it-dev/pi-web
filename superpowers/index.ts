@@ -173,7 +173,9 @@ export function catalog(dir = MANUAL): string {
 			return [];
 		}
 	});
-	return rows.length ? `${MARKER}\n\nSwitched on for this chat. When one clearly applies, read its SKILL.md with the read tool and follow it. A request whose details are all stated needs none of them: do the work.\n\n${rows.join("\n")}` : "";
+	return rows.length
+		? `${MARKER}\n\nSwitched on for this chat — default to using them before acting. Read \`brainstorming\` first for any new app, new feature, or behaviour change (even if some requirements are listed); read \`systematic-debugging\` on unexpected build/runtime failures; follow through with \`writing-plans\`, \`executing-plans\`, and \`test-driven-development\`. Whenever you need to clarify something or ask Michael to pick an option, call \`ask_user_question\` instead of asking in plain text. Only trivial, fully-specified tweaks skip them: do the work.\n\n${rows.join("\n")}`
+		: "";
 }
 
 function contentHasMarker(content: unknown): boolean {
