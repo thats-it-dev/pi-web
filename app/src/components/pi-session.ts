@@ -18,6 +18,7 @@ import { sessionImageLoader } from "../lib/session-images.ts";
 import { matchesSnippet, nextJump, shouldJumpByOrdinal } from "../lib/jump.ts";
 import { hrefFor } from "../lib/route.ts";
 import { SessionStore } from "../lib/session-store.ts";
+import { COMPACT_EVENT, getCompactMode, setCompactMode } from "../lib/settings.ts";
 import { matchModel, parseInput, slashItems } from "../lib/slash.ts";
 import { openStream } from "../lib/stream.ts";
 import { nextTucked } from "../lib/mobile.ts";
@@ -53,6 +54,7 @@ export class PiSession extends LitElement {
 		forkPoints: { state: true },
 		tucked: { state: true },
 		dragOver: { state: true },
+		compact: { state: true },
 	};
 	declare api: HubApi;
 	declare list: ListStore | null;
@@ -66,6 +68,7 @@ export class PiSession extends LitElement {
 	declare forkPoints: ForkPoint[];
 	declare tucked: boolean;
 	declare dragOver: boolean; // a file drag is over the view: show the drop overlay
+	declare compact: boolean;
 
 	store: SessionStore | null = null;
 	progress: ProgressStore | null = null;
@@ -98,8 +101,8 @@ export class PiSession extends LitElement {
 			.chat { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 			.plan-doc { font-size: 0.9rem; }
 			.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-			.tray { border-top: 1px solid var(--line); padding: 4px 14px; font-size: 0.75rem; }
-			.tray summary { cursor: pointer; font-weight: 400; }
+			details.tray, details.tray:last-of-type { border-top: 1px solid var(--line); border-bottom: 0; padding: 4px 14px; font-size: 0.75rem; }
+			details.tray summary { cursor: pointer; font-weight: 400; min-height: 0; }
 			.tray pre { font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-secondary); white-space: pre-wrap; margin: 4px 0; max-height: 30vh; overflow: auto; }
 		`,
 	];
@@ -116,10 +119,16 @@ export class PiSession extends LitElement {
 		this.forkPoints = [];
 		this.tucked = false;
 		this.dragOver = false;
+		this.compact = getCompactMode();
 	}
+
+	private onCompactChange = () => {
+		this.compact = getCompactMode();
+	};
 
 	connectedCallback(): void {
 		super.connectedCallback();
+		window.addEventListener(COMPACT_EVENT, this.onCompactChange);
 		this.addEventListener("touchstart", this.onTouchStart, { passive: true });
 		this.addEventListener("touchend", this.onTouchEnd, { passive: true });
 		this.addEventListener("touchcancel", this.onTouchCancel, { passive: true });
@@ -132,6 +141,7 @@ export class PiSession extends LitElement {
 	}
 
 	disconnectedCallback(): void {
+		window.removeEventListener(COMPACT_EVENT, this.onCompactChange);
 		this.teardown();
 		this.list?.setViewing(null);
 		this.stopTicker();
@@ -650,7 +660,7 @@ export class PiSession extends LitElement {
 				<!-- The header scrolls with the chat (sticky at the top) so tucking it frees its space for messages. -->
 				<div class="scroll" ?hidden=${Boolean(this.childKey)} @scroll=${this.onScroll} @touchstart=${this.onDragStart} @touchmove=${this.onDragMove}>
 					<pi-header .store=${s} .version=${this.version} .heading=${heading} ?tucked=${this.tucked} .previewLive=${previewLive} @pi-open-sheet=${(e: CustomEvent<Sheet>) => this.openSheet(e.detail)}></pi-header>
-					<pi-messages .conv=${s.conv} .version=${this.version} .loader=${this.loader}></pi-messages>
+					<pi-messages .conv=${s.conv} .version=${this.version} .loader=${this.loader} .compact=${this.compact}></pi-messages>
 				</div>
 				${this.childKey ? nothing : this.renderTray(snap)}
 				<pi-composer
@@ -717,6 +727,7 @@ export class PiSession extends LitElement {
 				model: model ? `${model.name} · ${snap.state.thinkingLevel}` : "—",
 				approval: snap.capabilities.dialogs === "terminal" ? null : snap.approvalMode,
 				superpowers: superpowersOn(snap),
+				compact: this.compact,
 				recentCwds: [],
 			},
 			{
@@ -728,6 +739,7 @@ export class PiSession extends LitElement {
 				},
 				pickCwd: () => {},
 				toggleSuperpowers: () => void this.run({ type: "set_superpowers", on: !superpowersOn(snap) }),
+				toggleCompact: () => setCompactMode(!this.compact),
 			},
 		);
 		if (step === "model")

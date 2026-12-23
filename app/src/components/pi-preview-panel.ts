@@ -53,8 +53,8 @@ export class PiPreviewPanel extends LitElement {
 			iframe { border: 0; background: #fff; transform-origin: top center; }
 			.status { display: flex; gap: 8px; align-items: center; padding: 6px 12px; border-top: 1px solid var(--line); font-size: 0.72rem; color: var(--text-secondary); }
 			.dot { background: var(--line); }
-			.card { padding: 12px; }
-			.card .status { border-top: 0; padding: 0; }
+			.card-wrap { padding: 12px; }
+			.card-wrap .status { border-top: 0; padding: 0; }
 		`,
 	];
 
@@ -157,7 +157,7 @@ export class PiPreviewPanel extends LitElement {
 	render() {
 		const p = this.preview;
 		if (!p) return nothing;
-		if (this.mode === "card") return html`<div class="card">${renderPreviewCard({ url: p.url, label: p.label, kind: p.kind })}${this.renderStatus(p)}</div>`;
+		if (this.mode === "card") return html`<div class="card-wrap">${renderPreviewCard({ url: p.url, label: p.label, kind: p.kind })}${this.renderStatus(p)}</div>`;
 		const full = this.mode === "fullscreen";
 		return html`<div class="wrap">
 			<div class="hdr">

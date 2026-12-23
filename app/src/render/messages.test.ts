@@ -382,3 +382,75 @@ describe("washJump", () => {
 		expect(classes.has("jump")).toBe(false);
 	});
 });
+
+describe("compact mode", () => {
+	it("collapses multi-step thinking and tool calls across assistant messages into one work disclosure above the reply", () => {
+		const conv = createConversation([
+			{ role: "user", content: "fix it", timestamp: 1 },
+			{ role: "assistant", content: [{ type: "thinking", thinking: "checking" }, { type: "toolCall", id: "t1", name: "read", arguments: { path: "a.ts" } }], timestamp: 2 },
+			{ role: "toolResult", toolCallId: "t1", content: [{ type: "text", text: "code" }], timestamp: 3 },
+			{ role: "assistant", content: [{ type: "toolCall", id: "t2", name: "edit", arguments: { path: "a.ts" } }], timestamp: 4 },
+			{ role: "toolResult", toolCallId: "t2", content: [{ type: "text", text: "ok" }], timestamp: 5 },
+			{ role: "assistant", content: [{ type: "thinking", thinking: "done" }, { type: "text", text: "All fixed." }], timestamp: 6 },
+		] as never);
+		const out = flat(renderConversation(conv, null, true));
+		expect(out.match(/<details class="work/g)?.length).toBe(1);
+		expect(out).toContain("worked · 2 tool calls");
+		expect(out).toContain("All fixed.");
+		expect(out.indexOf("worked · 2 tool calls")).toBeLessThan(out.indexOf("All fixed."));
+		expect(out).toContain('<details class="tool ok">');
+		expect(out).toContain('data-ordinal=3');
+	});
+
+	it("shows 'working…' while a tool is running and 'thinking…' while streaming thinking", () => {
+		const running = createConversation([
+			{ role: "user", content: "run", timestamp: 1 },
+			{ role: "assistant", content: [{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "ls" } }], timestamp: 2 },
+		] as never);
+		running.streaming = true;
+		running.tools.t1 = { name: "bash", args: { command: "ls" }, running: true };
+		const rOut = flat(renderConversation(running, null, true));
+		expect(rOut).toContain('<details class="work live');
+		expect(rOut).toContain("working… · 1 tool call");
+
+		const thinking = createConversation([
+			{ role: "user", content: "think", timestamp: 1 },
+			{ role: "assistant", content: [{ type: "toolCall", id: "t1", name: "read", arguments: { path: "a.ts" } }], timestamp: 2 },
+			{ role: "toolResult", toolCallId: "t1", content: [{ type: "text", text: "ok" }], timestamp: 3 },
+		] as never);
+		thinking.streaming = true;
+		thinking.partial = { role: "assistant", content: [{ type: "thinking", thinking: "analyzing" }] } as never;
+		const tOut = flat(renderConversation(thinking, null, true));
+		expect(tOut).toContain("thinking… · 1 tool call");
+
+		const thinkOnly = createConversation([{ role: "user", content: "hi", timestamp: 1 }] as never);
+		thinkOnly.streaming = true;
+		thinkOnly.partial = { role: "assistant", content: [{ type: "thinking", thinking: "pondering" }] } as never;
+		const toOut = flat(renderConversation(thinkOnly, null, true));
+		expect(toOut).toContain('<details class="think live">');
+		expect(toOut).toContain("thinking…");
+	});
+
+	it("surfaces tool error counts in the collapsed status and keeps show_image / preview cards visible outside", () => {
+		const previewDetails = { url: "https://h:10600", label: "app", kind: "dev" };
+		const conv = createConversation([
+			{ role: "user", content: "build", timestamp: 1 },
+			{
+				role: "assistant",
+				content: [
+					{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "test" } },
+					{ type: "toolCall", id: "t2", name: "preview", arguments: {} },
+				],
+				timestamp: 2,
+			},
+			{ role: "toolResult", toolCallId: "t1", isError: true, content: [{ type: "text", text: "fail" }], timestamp: 3 },
+			{ role: "toolResult", toolCallId: "t2", content: [{ type: "text", text: "ok" }], details: previewDetails, timestamp: 4 },
+		] as never);
+		const out = flat(renderConversation(conv, null, true));
+		expect(out).toContain("worked · 1 tool call");
+		expect(out).toContain("1 error");
+		expect(out).toContain("preview-card");
+		// Preview card renders outside the collapsed work disclosure.
+		expect(out.indexOf("preview-card")).toBeGreaterThan(out.lastIndexOf("</details>"));
+	});
+});
