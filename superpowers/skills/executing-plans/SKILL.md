@@ -46,10 +46,7 @@ results carry the record. Long test output goes to a file you read the tail of.
 
 ## Finish
 
-- After the last task: in an app under `~/workspace/apps`, run the thatsit-app
-  skill's Review step (`subagent` with agent `reviewer`; the guard scopes the
-  diff) and then its pr steps. Elsewhere, call `subagent` with agent `reviewer`
-  on the branch and open the PR with `gh`.
+- After the last task: in an app under `~/workspace/apps`, take screenshots (`thatsit-app.ts screenshot`) and open a live preview (`preview({ cwd })`) if UI changed, then run the thatsit-app skill's Review step (`subagent` with agent `reviewer`; the guard scopes the diff) and its pr steps. Elsewhere, call `subagent` with agent `reviewer` on the branch and open the PR with `gh`.
 - Fix the findings you confirm in one pass, each with a failing test first and
   a green suite after. A finding you decline is a ruling: note it in the plan.
 - Open the PR, post its link, and end your turn. Michael merges.

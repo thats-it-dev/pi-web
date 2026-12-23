@@ -9,8 +9,6 @@ description: Use when you have a spec or requirements for a multi-step task, bef
 
 Write implementation plans for an engineer who has not seen this codebase or this spec. Assume they write idiomatic code in the project's language once they know the exact interface and the exact test, and that they will make a reasonable choice wherever the plan leaves one open. What they cannot know is what you decided: which files, which names and signatures, which values from the spec, which tests prove each task. Document those. Give them the whole plan as bite-sized tasks. DRY. YAGNI. TDD. Frequent commits.
 
-**Announce at start:** "I'm using the writing-plans skill to create the implementation plan."
-
 **Save plans to:** `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md`
 - (User preferences for plan location override this default)
 
@@ -93,9 +91,9 @@ owns the code, in that task's own step style.]
 ### Task N: [Component Name]
 
 **Files:**
-- Create: `exact/path/to/file.py`
-- Modify: `exact/path/to/existing.py:123-145`
-- Test: `tests/exact/path/to/test.py`
+- Create: `src/exact/path/file.ts`
+- Modify: `src/exact/path/existing.ts:123-145`
+- Test: `src/exact/path/file.test.ts`
 
 **Interfaces:**
 - Consumes: [what this task uses from earlier tasks — exact signatures]
@@ -105,18 +103,18 @@ owns the code, in that task's own step style.]
 
 - [ ] **Step 1: Write the failing test**
 
-```python
-def test_specific_behavior():
-    result = function(input)
-    assert result == expected
+```ts
+test("specific behavior", () => {
+	expect(fn(input)).toEqual(expected);
+});
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `pytest tests/path/test.py::test_name -v`
-Expected: FAIL with "function not defined"
+Run: `npx vitest run src/exact/path/file.test.ts`
+Expected: FAIL with missing export / assertion mismatch
 
-- [ ] **Step 3: Implement `function(input: InputType) -> ResultType` in `exact/path/to/file.py`**
+- [ ] **Step 3: Implement `fn(input: InputType): ResultType` in `src/exact/path/file.ts`**
 
 One line on the approach when the signature and the test leave a choice
 (which library call, which data structure); a code block only for an
@@ -124,13 +122,13 @@ algorithm they do not determine.
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `pytest tests/path/test.py::test_name -v`
+Run: `npx vitest run src/exact/path/file.test.ts`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add tests/path/test.py src/path/file.py
+git add src/exact/path/file.test.ts src/exact/path/file.ts
 git commit -m "feat: add specific feature"
 ```
 ````
@@ -176,13 +174,6 @@ If you find issues, fix them inline. No need to re-review — just fix and move 
 
 ## Execution Handoff
 
-After saving and self-reviewing the plan, link it for your human partner
-to read and ask one thing: does the plan capture what they want? Wait for
-that answer before implementation. Don't ask which execution approach to
-use: plans here run with the executing-plans skill (inline, or with
-subagents when pi's settings put an orchestrator in charge; that skill's
-pi note says which).
-
-**"Plan complete and saved to `docs/superpowers/plans/<filename>.md`. Please review the plan. Does it capture what you want?"**
+After saving and self-reviewing the plan, share the saved plan path (`docs/superpowers/plans/<filename>.md`) and call `ask_user_question` ("Does it capture what you want?", with options like Approve / Request changes). Wait for that answer before implementation. Don't ask which execution approach to use: plans here run with the executing-plans skill (inline, or with subagents when pi's settings put an orchestrator in charge; that skill's pi note says which).
 
 Then use the executing-plans skill.

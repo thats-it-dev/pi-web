@@ -18,6 +18,7 @@ const MODEL_ALIASES: Record<string, string> = {
 	"flash-auto": "qwen3.8-flash-next",
 	"inkling-auto": "inkling-2-mini",
 	"caveling-auto": "caveling-2-mini",
+	"qwen4-auto": "qwen4-35b-a3b",
 };
 
 const baseUrl = arg("base-url", "http://localhost:9000/v1")!;
